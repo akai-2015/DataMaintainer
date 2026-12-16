@@ -48,6 +48,15 @@ public sealed class AttendanceSettings
     /// <summary>进入页面后自动开始定时探活。</summary>
     public bool AutoRefresh { get; set; }
 
+    /// <summary>标准上班时间（HH:mm），用于日汇总判定迟到。</summary>
+    public string ShiftStart { get; set; } = "08:00";
+
+    /// <summary>标准下班时间（HH:mm），用于日汇总判定早退与工时。</summary>
+    public string ShiftEnd { get; set; } = "17:30";
+
+    /// <summary>迟到/早退宽容分钟数，卡在该范围内算正常。</summary>
+    public int GraceMinutes { get; set; } = 5;
+
     /// <summary>打卡正本所在的库（留空就用第一个填了连接串的 SQL Server 目标）。</summary>
     public string ConnectionString { get; set; } = "";
 
