@@ -3,20 +3,16 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Threading;
 using DataMaintainer.Models;
 using DataMaintainer.Services;
 
 namespace DataMaintainer.Views;
 
-/// <summary>考勤与采集页：设备探活、打卡明细、检测/采集记录。</summary>
+/// <summary>考勤与采集页：设备探活、打卡明细、检测/采集记录。定时由主窗口统一驱动。</summary>
 public partial class AttendanceView : UserControl
 {
     private AppConfig? _config;
     private LogService? _log;
-
-    private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMinutes(1) };
-    private int _minutes;
     private bool _busy;
     private bool _loadedOnce;
     private List<AttendanceService.PunchRow> _punches = new();
@@ -25,8 +21,10 @@ public partial class AttendanceView : UserControl
     {
         InitializeComponent();
         DayPicker.SelectedDate = DateTime.Today;
-        _tick.Tick += async (_, _) => await TickAsync();
     }
+
+    /// <summary>用户在这里改「定时采集」时通知主窗口重新排期。</summary>
+    public event Action? ScheduleChanged;
 
     /// <summary>由主窗口注入配置与日志（只做一次）。</summary>
     public void Attach(AppConfig config, LogService log)
@@ -34,13 +32,15 @@ public partial class AttendanceView : UserControl
         _config = config;
         _log = log;
         LoadRuns();
+        RefreshScheduleHint();
     }
 
-    /// <summary>切到本页时调用。</summary>
+    /// <summary>切到本页时调用：首次进来拉一次数据。</summary>
     public async Task ActivateAsync()
     {
         if (_config is null) return;
-        AutoCheck.IsChecked = _config.Attendance.AutoRefresh;
+        RefreshScheduleHint();
+
         if (!_loadedOnce)
         {
             _loadedOnce = true;
@@ -48,8 +48,158 @@ public partial class AttendanceView : UserControl
             await LoadStatsAsync();
             await LoadPunchesAsync();
         }
-        ApplyTimer();
     }
+
+    /// <summary>主窗口的全局定时跑完后回调：本页可见就刷新一遍。</summary>
+    public void OnExternalRun(string kind, string status)
+    {
+        LoadRuns();
+        if (IsVisible)
+        {
+            PushStatus(status);
+            if (kind == "采集") _ = RefreshAllAsync();
+        }
+    }
+
+    private async Task RefreshAllAsync()
+    {
+        await LoadStatsAsync();
+        await LoadPunchesAsync();
+        RefreshScheduleHint();
+    }
+
+    private void RefreshScheduleHint()
+    {
+        if (_config is null) return;
+        var a = _config.Attendance;
+        AutoCheck.IsChecked = a.AutoRefresh;
+        ProbeHint.Text = $"检测间隔 {a.ProbeMinutes} 分钟";
+        ScheduleText.Text = a.AutoRefresh
+            ? $"定时任务：检测 {a.ProbeMinutes}′ / 采集 {a.PullMinutes}′"
+            : "定时未启用";
+        ScheduleText.Foreground = (Brush)FindResource(a.AutoRefresh ? "Success" : "TextMuted");
+    }
+
+    private void AutoCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_config is null) return;
+        var on = AutoCheck.IsChecked == true;
+        _config.Attendance.AutoRefresh = on;
+        try
+        {
+            ConfigService.Save(_config);
+        }
+        catch (Exception ex)
+        {
+            PushStatus("定时设置没存进配置：" + ex.Message);
+        }
+
+        RefreshScheduleHint();
+        ScheduleChanged?.Invoke();
+        PushStatus(on ? "已开启定时采集，切到其他页面也会照常执行" : "已关闭定时采集");
+    }
+
+    private async void Probe_Click(object sender, RoutedEventArgs e) => await ProbeAsync(record: true);
+
+    private async void Collect_Click(object sender, RoutedEventArgs e) => await CollectAsync();
+
+    private async void RefreshPunches_Click(object sender, RoutedEventArgs e) => await LoadPunchesAsync();
+
+    private async void DayPicker_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded && _config is not null) await LoadPunchesAsync();
+    }
+
+    // ---------- 检测 ----------
+
+    private async Task ProbeAsync(bool record)
+    {
+        if (_config is null || _busy) return;
+        _busy = true;
+        SetBusyUi("正在检测设备…");
+        try
+        {
+            var outcome = await AttendanceService.ProbeOnceAsync(_config, record, CancellationToken.None);
+            ApplyProbes(outcome.Probes);
+
+            var online = outcome.Probes.Count(x => x.Online);
+            OnlineValue.Text = $"{online}/{outcome.Probes.Count}";
+            OnlineHint.Text = online == outcome.Probes.Count
+                ? "全部在线 · TCP 4370"
+                : $"{outcome.Probes.Count - online} 台离线";
+            ProbeValue.Text = DateTime.Now.ToString("HH:mm:ss");
+
+            if (record) LoadRuns();
+            PushStatus("检测完成：" + outcome.Run.Message);
+            if (record)
+                _log?.Write("[考勤] 设备检测：" + outcome.Run.Message);
+        }
+        catch (Exception ex)
+        {
+            PushStatus("检测失败：" + ex.Message);
+            _log?.Write("[考勤] 设备检测失败：" + ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+            SetBusyUi(null);
+        }
+    }
+
+    // ---------- 采集 ----------
+
+    private async Task CollectAsync()
+    {
+        if (_config is null || _busy) return;
+        _busy = true;
+        SetBusyUi("正在采集…");
+        try
+        {
+            var outcome = await AttendanceService.CollectOnceAsync(_config, "采集", CancellationToken.None);
+            ApplyProbes(outcome.Probes);
+            if (outcome.Probes.Count > 0)
+            {
+                var online = outcome.Probes.Count(x => x.Online);
+                OnlineValue.Text = $"{online}/{outcome.Probes.Count}";
+                OnlineHint.Text = online == outcome.Probes.Count
+                    ? "全部在线 · TCP 4370"
+                    : $"{outcome.Probes.Count - online} 台离线";
+                ProbeValue.Text = DateTime.Now.ToString("HH:mm:ss");
+            }
+
+            if (outcome.DbOk)
+            {
+                WeekValue.Text = outcome.Week.ToString("N0");
+                TodayHint.Text = $"今日 {outcome.Today:N0} 条 · 最新 {FormatDay(outcome.LastDate)}";
+                RunValue.Text = string.IsNullOrWhiteSpace(outcome.LastDate) ? "—" : FormatDay(outcome.LastDate);
+            }
+            else
+            {
+                WeekValue.Text = "—";
+                TodayHint.Text = "读取失败：" + outcome.DbError;
+            }
+
+            RunHint.Text = outcome.Run.Message;
+            LoadRuns();
+            await LoadPunchesAsync();
+
+            PushStatus("采集完成：" + outcome.Run.Message);
+            _log?.Write("[考勤] 采集完成：" + outcome.Run.Message);
+        }
+        catch (Exception ex)
+        {
+            PushStatus("采集失败：" + ex.Message);
+            _log?.Write("[考勤] 采集失败：" + ex.Message);
+            LoadRuns();
+        }
+        finally
+        {
+            _busy = false;
+            SetBusyUi(null);
+        }
+    }
+
+    // ---------- 打卡明细 ----------
 
     private async Task LoadStatsAsync()
     {
@@ -73,181 +223,6 @@ public partial class AttendanceView : UserControl
             TodayHint.Text = "读取失败：" + ex.Message;
         }
     }
-
-    /// <summary>离开本页时调用：定时停掉，避免页面没显示还在打设备。</summary>
-    public void Deactivate()
-    {
-        _tick.Stop();
-        ScheduleText.Text = "定时未启动";
-    }
-
-    private void ApplyTimer()
-    {
-        if (_config is not null && AutoCheck.IsChecked == true)
-        {
-            _tick.Start();
-            ScheduleText.Text = $"自动：每 {_config.Attendance.ProbeMinutes} 分钟检测 / 每 {_config.Attendance.PullMinutes} 分钟采集";
-        }
-        else
-        {
-            _tick.Stop();
-            ScheduleText.Text = "定时未启动";
-        }
-    }
-
-    private async Task TickAsync()
-    {
-        if (_config is null || _busy) return;
-        _minutes++;
-        if (_minutes % Math.Max(1, _config.Attendance.ProbeMinutes) == 0)
-            await ProbeAsync(record: true);
-        if (_minutes % Math.Max(1, _config.Attendance.PullMinutes) == 0)
-            await CollectAsync(auto: true);
-    }
-
-    private void AutoCheck_Click(object sender, RoutedEventArgs e)
-    {
-        if (_config is not null)
-        {
-            _config.Attendance.AutoRefresh = AutoCheck.IsChecked == true;
-            try { ConfigService.Save(_config); } catch { /* 保存失败不影响本页使用 */ }
-        }
-        ApplyTimer();
-    }
-
-    private async void Probe_Click(object sender, RoutedEventArgs e) => await ProbeAsync(record: true);
-
-    private async void Collect_Click(object sender, RoutedEventArgs e) => await CollectAsync(auto: false);
-
-    private async void RefreshPunches_Click(object sender, RoutedEventArgs e) => await LoadPunchesAsync();
-
-    private async void DayPicker_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (IsLoaded && _config is not null) await LoadPunchesAsync();
-    }
-
-    // ---------- 探活 ----------
-
-    private async Task ProbeAsync(bool record)
-    {
-        if (_config is null || _busy) return;
-        _busy = true;
-        SetBusyUi("正在检测设备…");
-        try
-        {
-            var devices = _config.Attendance.Devices;
-            var result = await AttendanceService.ProbeAsync(devices, _config.Attendance.ProbeTimeoutMs, CancellationToken.None);
-            ApplyDevices(result);
-            var online = result.Count(x => x.Online);
-
-            OnlineValue.Text = $"{online}/{result.Count}";
-            OnlineHint.Text = online == result.Count
-                ? "全部在线 · TCP 4370"
-                : $"{result.Count - online} 台离线：" + string.Join("、", result.Where(x => !x.Online).Select(x => x.Name));
-            ProbeValue.Text = DateTime.Now.ToString("HH:mm:ss");
-
-            if (record)
-            {
-                var run = new AttendanceService.RunRow
-                {
-                    At = DateTime.Now.ToString("MM-dd HH:mm:ss"),
-                    Kind = "检测",
-                    Total = result.Count,
-                    Online = online,
-                    Rows = 0,
-                    Ok = online == result.Count,
-                    Message = $"在线 {online}/{result.Count}"
-                };
-                AttendanceService.AppendRun(run);
-                LoadRuns();
-                PushStatus($"检测完成：{online}/{result.Count} 台在线");
-                _log?.Write($"[考勤] 设备检测：在线 {online}/{result.Count}" +
-                            (online == result.Count ? "" : "，离线：" + string.Join("、", result.Where(x => !x.Online).Select(x => $"{x.Name}({x.Ip})"))));
-            }
-            else
-            {
-                PushStatus($"检测完成：{online}/{result.Count} 台在线");
-            }
-        }
-        catch (Exception ex)
-        {
-            PushStatus("检测失败：" + ex.Message);
-            _log?.Write("[考勤] 设备检测失败：" + ex.Message);
-        }
-        finally
-        {
-            _busy = false;
-            SetBusyUi(null);
-        }
-    }
-
-    // ---------- 采集（探活 + 核对打卡正本） ----------
-
-    private async Task CollectAsync(bool auto)
-    {
-        if (_config is null || _busy) return;
-        var cs = AttendanceService.ResolveConnectionString(_config);
-        if (string.IsNullOrWhiteSpace(cs))
-        {
-            PushStatus("还没配数据库：请到「设置…」填业务库（SQL Server）的连接串，或在本页右上角自动定时里配置。");
-            return;
-        }
-
-        _busy = true;
-        SetBusyUi("正在采集…");
-        try
-        {
-            var devices = _config.Attendance.Devices;
-            var probe = await AttendanceService.ProbeAsync(devices, _config.Attendance.ProbeTimeoutMs, CancellationToken.None);
-            ApplyDevices(probe);
-            var online = probe.Count(x => x.Online);
-
-            var stats = await AttendanceService.StatsAsync(cs, CancellationToken.None);
-            WeekValue.Text = stats.Week.ToString("N0");
-            TodayHint.Text = $"今日 {stats.Today:N0} 条 · 最新 {FormatDay(stats.LastDate)}";
-
-            var message = $"在线 {online}/{probe.Count}；打卡正本近 7 天 {stats.Week:N0} 条，无需搬运";
-            var run = new AttendanceService.RunRow
-            {
-                At = DateTime.Now.ToString("MM-dd HH:mm:ss"),
-                Kind = auto ? "采集(自动)" : "采集",
-                Total = probe.Count,
-                Online = online,
-                Rows = 0,
-                Ok = online > 0,
-                Message = message
-            };
-            AttendanceService.AppendRun(run);
-            LoadRuns();
-
-            RunValue.Text = string.IsNullOrWhiteSpace(stats.LastDate) ? "—" : FormatDay(stats.LastDate);
-            RunHint.Text = message;
-
-            await LoadPunchesAsync();
-            PushStatus("采集完成：" + message);
-            _log?.Write($"[考勤] 采集完成：{message}");
-        }
-        catch (Exception ex)
-        {
-            PushStatus("采集失败：" + ex.Message);
-            _log?.Write("[考勤] 采集失败：" + ex.Message);
-            AttendanceService.AppendRun(new AttendanceService.RunRow
-            {
-                At = DateTime.Now.ToString("MM-dd HH:mm:ss"),
-                Kind = "采集",
-                Ok = false,
-                Message = ex.Message.Length > 80 ? ex.Message[..80] : ex.Message
-            });
-            LoadRuns();
-        }
-        finally
-        {
-            _busy = false;
-            SetBusyUi(null);
-        }
-    }
-
-    // ---------- 打卡明细 ----------
 
     private async Task LoadPunchesAsync()
     {
@@ -278,7 +253,7 @@ public partial class AttendanceView : UserControl
                 .ToList();
             PunchCountText.Text = rows.Count == 0
                 ? $"{FormatDay(day)} 没有打卡数据"
-                : $"{FormatDay(day)} 共 {rows.Count:N0} 条（最多显示 500 条）";
+                : $"{FormatDay(day)} · 共 {rows.Count:N0} 条（最多显示 500 条）";
         }
         catch (Exception ex)
         {
@@ -327,20 +302,23 @@ public partial class AttendanceView : UserControl
 
     // ---------- 界面辅助 ----------
 
-    private void ApplyDevices(List<AttendanceService.ProbeRow> rows)
+    private void ApplyProbes(List<AttendanceService.ProbeRow> rows)
     {
         DeviceList.ItemsSource = rows.Select(r => new
         {
-            Title = $"{r.Name}  {r.Ip}:4370",
+            Title = r.Name,
             Detail = r.Online
-                ? $"{r.Location} · 在线 {r.Ms}ms · 源编号 {r.SourceId}"
-                : $"{r.Location} · 离线：{r.Error}",
+                ? $"{r.Ip}:4370 · {r.Location} · {r.Ms}ms · 源 {r.SourceId}"
+                : $"{r.Ip}:4370 · {r.Location} · {r.Error}",
             State = r.Online ? "在线" : "离线",
-            BadgeBg = r.Online ? new SolidColorBrush(Color.FromRgb(0xE7, 0xF7, 0xEE)) : new SolidColorBrush(Color.FromRgb(0xFD, 0xEC, 0xEA)),
-            BadgeFg = r.Online ? new SolidColorBrush(Color.FromRgb(0x0E, 0x7A, 0x4B)) : new SolidColorBrush(Color.FromRgb(0xC0, 0x39, 0x2B))
+            DotBrush = new SolidColorBrush(r.Online ? Color.FromRgb(0x0E, 0x9F, 0x6E) : Color.FromRgb(0xDC, 0x26, 0x26)),
+            BadgeBg = (Brush)FindResource(r.Online ? "SuccessSoft" : "DangerSoft"),
+            BadgeFg = (Brush)FindResource(r.Online ? "Success" : "Danger")
         }).ToList();
 
-        DeviceCountText.Text = $"共 {rows.Count} 台 · 每 {_config?.Attendance.ProbeMinutes ?? 5} 分钟检测";
+        DeviceCountText.Text = rows.Count == 0
+            ? "未配置设备"
+            : $"共 {rows.Count} 台 · 在线 {rows.Count(x => x.Online)}";
     }
 
     private void LoadRuns()
@@ -352,13 +330,13 @@ public partial class AttendanceView : UserControl
             r.Kind,
             OnlineText = r.Total > 0 ? $"{r.Online}/{r.Total}" : "—",
             RowsText = r.Rows > 0 ? r.Rows.ToString() : "—",
-            ResultText = (r.Ok ? "成功 · " : "失败 · ") + r.Message
+            ResultText = (r.Ok ? "" : "失败 · ") + r.Message
         }).ToList();
 
         var last = runs.FirstOrDefault(r => r.Kind.StartsWith("采集"));
         if (last is not null)
         {
-            RunValue.Text = last.At.Length >= 5 ? last.At[^8..] : last.At;
+            RunValue.Text = last.At.Length >= 8 ? last.At[^8..] : last.At;
             RunHint.Text = last.Message;
         }
     }
@@ -372,5 +350,7 @@ public partial class AttendanceView : UserControl
     private void PushStatus(string text) => StatusText.Text = $"{DateTime.Now:HH:mm:ss}  {text}";
 
     private static string FormatDay(string yyyymmdd) =>
-        yyyymmdd.Length == 8 ? $"{yyyymmdd[..4]}-{yyyymmdd.Substring(4, 2)}-{yyyymmdd.Substring(6, 2)}" : (yyyymmdd == "" ? "—" : yyyymmdd);
+        yyyymmdd.Length == 8
+            ? $"{yyyymmdd[..4]}-{yyyymmdd.Substring(4, 2)}-{yyyymmdd.Substring(6, 2)}"
+            : (yyyymmdd == "" ? "—" : yyyymmdd);
 }
