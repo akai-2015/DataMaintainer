@@ -268,6 +268,8 @@ public partial class SettingsWindow : Window
         ShiftStartBox.Text = att.ShiftStart;
         ShiftEndBox.Text = att.ShiftEnd;
         GraceBox.Text = att.GraceMinutes.ToString();
+        AutoProcessCheck.IsChecked = att.AutoProcess;
+        ProcessDaysBox.Text = att.ProcessDays.ToString();
 
         DeviceBox.Text = string.Join(Environment.NewLine, att.Devices.Select(d =>
             string.Join(",", d.Ip, d.Name, d.SourceId, d.Location)));
@@ -289,6 +291,8 @@ public partial class SettingsWindow : Window
         ShiftStartBox.Text = att.ShiftStart;
         ShiftEndBox.Text = att.ShiftEnd;
         if (int.TryParse(GraceBox.Text.Trim(), out var grace) && grace >= 0 && grace <= 120) att.GraceMinutes = grace;
+        att.AutoProcess = AutoProcessCheck.IsChecked == true;
+        if (int.TryParse(ProcessDaysBox.Text.Trim(), out var days) && days >= 1 && days <= 31) att.ProcessDays = days;
 
         var devices = new List<AttDevice>();
         foreach (var line in DeviceBox.Text.Replace("\r", "").Split('\n'))
