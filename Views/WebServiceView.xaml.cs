@@ -198,7 +198,12 @@ public partial class WebServiceView : UserControl
     /// <summary>重置某一行：换一个新令牌，旧的立刻失效。</summary>
     private async void ResetRowToken_Click(object sender, RoutedEventArgs e)
     {
-        if (_config is null || _host is null || _log is null || _busy) return;
+        if (_config is null || _host is null || _log is null) return;
+        if (_busy)
+        {
+            StatusText.Text = $"{DateTime.Now:HH:mm:ss}  上一个改动还在生效中，稍等一下再点";
+            return;
+        }
         if ((sender as FrameworkElement)?.DataContext is not { } row) return;
         var token = row.GetType().GetProperty("Token")?.GetValue(row)?.ToString() ?? "";
         var entry = _config.Web.McpTokens.FirstOrDefault(t => t.Token == token);
@@ -213,7 +218,12 @@ public partial class WebServiceView : UserControl
     /// <summary>删除某一行的令牌。</summary>
     private async void DelRowToken_Click(object sender, RoutedEventArgs e)
     {
-        if (_config is null || _host is null || _log is null || _busy) return;
+        if (_config is null || _host is null || _log is null) return;
+        if (_busy)
+        {
+            StatusText.Text = $"{DateTime.Now:HH:mm:ss}  上一个改动还在生效中，稍等一下再点";
+            return;
+        }
         if ((sender as FrameworkElement)?.DataContext is not { } row) return;
         var token = row.GetType().GetProperty("Token")?.GetValue(row)?.ToString() ?? "";
         var entry = _config.Web.McpTokens.FirstOrDefault(t => t.Token == token);
@@ -253,7 +263,13 @@ public partial class WebServiceView : UserControl
     /// <summary>新建一个令牌：写配置 → 重启服务 → 复制到剪贴板。</summary>
     private async void GenToken_Click(object sender, RoutedEventArgs e)
     {
-        if (_config is null || _log is null || _host is null || _busy) return;
+        if (_config is null || _log is null || _host is null) return;
+        if (_busy)
+        {
+            // 上一把令牌还在写盘/重启服务（1~2 秒），给个明确回执，别做成"点了没反应"
+            StatusText.Text = $"{DateTime.Now:HH:mm:ss}  上一把还在生效中，稍等一下再点";
+            return;
+        }
 
         var name = string.IsNullOrWhiteSpace(NewTokenNameBox.Text)
             ? $"令牌 {_config.Web.McpTokens.Count + 1}"

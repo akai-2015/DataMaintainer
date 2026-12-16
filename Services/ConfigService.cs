@@ -79,6 +79,7 @@ public static class ConfigService
         target.AuthCode = source.AuthCode;
         target.Update = source.Update;
         target.Attendance = source.Attendance;
+        target.Web = source.Web;
 
         target.Targets.Clear();
         target.Targets.AddRange(source.Targets);

@@ -33,12 +33,14 @@
   .tag.approved{background:var(--ok-soft);color:var(--ok)}
   .tag.rejected{background:var(--danger-soft);color:var(--danger)}
   .wrap{max-width:1180px;margin:0 auto;padding:18px 20px 60px}
-  header{display:flex;align-items:center;gap:14px;margin-bottom:16px}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;row-gap:10px;margin-bottom:16px}
+  .head-text{min-width:0}
   .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#3f8cff,#6aa7ff);
     color:#fff;display:grid;place-items:center;font-weight:700;box-shadow:var(--shadow)}
   h1{font-size:16px;margin:0}
   .sub{color:var(--muted);font-size:12.5px}
-  .who{margin-left:auto;color:var(--soft);font-size:12.5px;display:flex;align-items:center;gap:10px}
+  .who{margin-left:auto;color:var(--soft);font-size:12.5px;display:flex;align-items:center;gap:10px;
+    flex-wrap:wrap;justify-content:flex-end}
   .card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px}
   .tabs{display:inline-flex;background:#fff;border:1px solid var(--line);border-radius:12px;padding:3px;gap:2px}
   .tabs button{padding:6px 14px;border-radius:9px;color:var(--soft);font-size:13px}
@@ -99,7 +101,11 @@
   .stat .box:hover{transform:translateY(-2px);box-shadow:0 1px 2px rgba(20,35,60,.06),0 14px 32px rgba(20,35,60,.10)}
   .stat .box .v{letter-spacing:.2px}
   .btn:focus-visible,.tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .tscroll{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
   thead th{position:sticky;top:0;background:#fff;z-index:2;box-shadow:inset 0 -1px 0 var(--line)}
+  .panel-head{display:flex;align-items:center;gap:10px;padding:2px 2px 12px}
+  #formTable{min-width:1000px}
+  #userTable{min-width:600px}
   .empty{border:1px dashed var(--line);border-radius:12px;background:#fbfdff}
   .toolbar .btn.primary{background:linear-gradient(180deg,#4f96ff,#3f8cff)}
   .logo{background:linear-gradient(135deg,#3f8cff,#7fb6ff)}
@@ -200,11 +206,13 @@
 
   <main class="main">
     <header>
-      <div>
+      <div class="head-text">
         <h1 id="pageTitle">我的加班单</h1>
         <div class="sub" id="pageSub">填报 · 提交 · 审核 · 导出，一单到底</div>
       </div>
-      <div class="who">
+
+      <!-- 加班单页的工具栏 -->
+      <div class="who" id="formsTools">
         <select id="statusFilter" style="width:130px" onchange="loadForms()">
           <option value="all">全部状态</option>
           <option value="draft">草稿</option>
@@ -215,34 +223,49 @@
         <button class="btn" onclick="loadForms()">刷新</button>
         <button class="btn primary" onclick="openEditor()">＋ 新建加班单</button>
       </div>
+
+      <!-- 账号页的工具栏 -->
+      <div class="who" id="usersTools" style="display:none">
+        <input id="userFilter" style="width:210px" placeholder="搜账号 / 姓名 / 部门" oninput="renderUsers()">
+        <button class="btn" onclick="loadUsers()">刷新</button>
+        <button class="btn primary" onclick="openUserEditor()">＋ 开账号</button>
+      </div>
     </header>
 
-    <div class="stat" id="statBar"></div>
+    <div id="formsPanel">
+      <div class="stat" id="statBar"></div>
 
-    <div class="card" style="padding:6px 12px 12px">
-      <div class="tscroll">
-      <table>
-        <thead>
-        <tr>
-          <th>单号</th><th>部门</th><th>申请人</th><th>加班日期</th><th>起止</th>
-          <th>类型</th><th>时长</th><th>人数</th><th>状态</th><th>填报</th><th style="text-align:right">操作</th>
-        </tr>
-        </thead>
-        <tbody id="formBody"></tbody>
-      </table>
+      <div class="card" style="padding:6px 12px 12px">
+        <div class="tscroll">
+          <table id="formTable">
+            <thead>
+            <tr>
+              <th>单号</th><th>部门</th><th>申请人</th><th>加班日期</th><th>起止</th>
+              <th>类型</th><th>时长</th><th>人数</th><th>状态</th><th>填报</th><th style="text-align:right">操作</th>
+            </tr>
+            </thead>
+            <tbody id="formBody"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="formEmpty" style="display:none">这里还没有单子</div>
       </div>
-      <div class="empty" id="formEmpty" style="display:none">这里还没有单子</div>
     </div>
 
-    <div class="card" id="usersCard" style="margin-top:14px;display:none">
-      <div style="display:flex;align-items:center;margin-bottom:8px">
-        <div><b>账号与权限</b><div class="hint">给各部门文员开账号；文员只能填自己部门的单，主管能看全部并审核</div></div>
-        <button class="btn primary sm" style="margin-left:auto" onclick="openUserEditor()">＋ 开账号</button>
+    <div class="card" id="usersPanel" style="display:none">
+      <div class="panel-head">
+        <div>
+          <b>账号与权限</b>
+          <div class="hint">给各部门文员开账号；文员只能填自己部门的单，主管能看全部并审核</div>
+        </div>
+        <span class="hint" id="userCountHint" style="margin-left:auto"></span>
       </div>
-      <table>
-        <thead><tr><th>账号</th><th>姓名</th><th>部门</th><th>角色</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
-        <tbody id="userBody"></tbody>
-      </table>
+      <div class="tscroll">
+        <table id="userTable">
+          <thead><tr><th>账号</th><th>姓名</th><th>部门</th><th>角色</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+          <tbody id="userBody"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="userEmpty" style="display:none">还没有账号</div>
     </div>
   </main>
 </div>
@@ -403,12 +426,17 @@ document.querySelectorAll('#tabs button').forEach(b=>{
   b.onclick=async()=>{
     document.querySelectorAll('#tabs button').forEach(x=>x.classList.remove('on'));
     b.classList.add('on'); tab=b.dataset.tab;
-    $('usersCard').style.display=tab==='users'?'':'none';
+    const isUsers=tab==='users';
+    // 两个页面各玩各的：账号页不再挂着加班单的筛选、统计和列表
+    $('formsPanel').style.display=isUsers?'none':'';
+    $('usersPanel').style.display=isUsers?'':'none';
+    $('formsTools').style.display=isUsers?'none':'';
+    $('usersTools').style.display=isUsers?'':'none';
     const title={mine:'我的加班单',review:'待审核',users:'账号'}[tab]||'加班单';
     const sub={mine:'填单、存草稿、提交都在这',review:'主管 / 管理员在这里通过或驳回',users:'给各部门文员开账号、停用离职账号'}[tab]||'';
     if($('pageTitle')) $('pageTitle').textContent=title;
     if($('pageSub')) $('pageSub').textContent=sub;
-    if(tab==='users') await loadUsers();
+    if(isUsers){ await loadUsers(); $('userFilter').value=''; }
     else await loadForms();
   };
 });
@@ -616,11 +644,20 @@ async function doAction(id,action,silent){
 // ---------- 账号 ----------
 async function loadUsers(){
   users=await api('/ot/api/users');
-  $('userBody').innerHTML=users.map(u=>`<tr>
-    <td>${esc(u.login)}</td><td>${esc(u.displayName)}</td><td>${esc(u.deptName||u.deptId)}</td>
-    <td>${u.role==='admin'?'管理员':u.role==='manager'?'主管':'文员'}</td>
+  renderUsers();
+}
+function renderUsers(){
+  const kw=($('userFilter')?.value||'').trim().toLowerCase();
+  const list=kw?users.filter(u=>[u.login,u.displayName,u.deptName,u.deptId].some(v=>String(v||'').toLowerCase().includes(kw))):users;
+  const roleText=u=>u.role==='admin'?'管理员':u.role==='manager'?'主管':'文员';
+  $('userBody').innerHTML=list.map(u=>`<tr>
+    <td>${esc(u.login)}</td><td>${esc(u.displayName)}</td><td>${esc(u.deptName||u.deptId||'—')}</td>
+    <td><span class="tag ${u.role==='admin'?'approved':u.role==='manager'?'submitted':'draft'}">${roleText(u)}</span></td>
     <td>${u.active?'<span class="tag approved">启用</span>':'<span class="tag rejected">停用</span>'}</td>
     <td style="text-align:right"><button class="btn sm" onclick="openUserEditor(${u.id})">改</button></td></tr>`).join('');
+  $('userEmpty').textContent=kw?'没有匹配的账号，换个词试试':(users.length?'':'还没有账号，点右上角「＋ 开账号」');
+  $('userEmpty').style.display=list.length?'none':'';
+  $('userCountHint').textContent=kw?`匹配 ${list.length} / ${users.length} 个`: (users.length?`共 ${users.length} 个账号，${users.filter(u=>u.active).length} 个启用`:'');
 }
 function openUserEditor(id){
   editingUserId=id||0;

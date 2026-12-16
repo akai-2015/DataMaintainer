@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -414,21 +415,15 @@ public partial class SettingsWindow : Window
                 VerticalAlignment = VerticalAlignment.Center
             });
 
-            var close = new Border
+            var close = new Button
             {
-                Margin = new Thickness(9, 0, 0, 0),
-                Padding = new Thickness(4, 0, 4, 0),
-                Background = Brushes.Transparent,
-                Cursor = Cursors.Hand,
-                Child = new TextBlock
-                {
-                    Text = "×",
-                    FontSize = 14,
-                    Foreground = (Brush)FindResource("TextMuted"),
-                    VerticalAlignment = VerticalAlignment.Center
-                }
+                Content = "×",
+                Tag = t,
+                Style = (Style)FindResource("ChipClose"),
+                ToolTip = "删掉 " + t
             };
-            close.MouseLeftButtonUp += RemoveTime_Click;
+            AutomationProperties.SetName(close, "删除 " + t);
+            close.Click += RemoveTime_Click;
             row.Children.Add(close);
 
             chip.Child = row;
@@ -519,14 +514,19 @@ public partial class SettingsWindow : Window
         RenderTimes();
     }
 
-    private void RemoveTime_Click(object sender, MouseButtonEventArgs e)
+    private void RemoveTime_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: string t })
+        if ((sender as FrameworkElement)?.Tag is not string t) return;
+        if (!_collectTimes.Remove(t)) return;
+
+        RenderTimes();
+
+        // 删完还剩几个：给个明确回执；已经不合规时留着红色的规则提示，别被这条盖掉
+        if (ValidateTimes(out _))
         {
-            _collectTimes.Remove(t);
-            RenderTimes();
+            TimeRuleText.Text = $"已删掉 {t}，现在 {_collectTimes.Count} 个时间点。";
+            TimeRuleText.Foreground = (Brush)FindResource("TextMuted");
         }
-        e.Handled = true;
     }
 
     // ---------- 接口与网页 ----------
@@ -537,9 +537,21 @@ public partial class SettingsWindow : Window
         WebEnabledCheck.IsChecked = w.Enabled;
         WebPortBox.Text = w.Port.ToString();
         McpCheck.IsChecked = w.McpEnabled;
-        McpTokenBox.Text = w.McpToken;
         OtCheck.IsChecked = w.OvertimeEnabled;
         OtConnBox.Text = w.OvertimeConnectionString;
+
+        // 老配置里只有一个令牌（Web.McpToken）：搬进清单，免得界面上看不到、以为丢了
+        if (w.McpTokens.Count == 0 && !string.IsNullOrWhiteSpace(w.McpToken))
+        {
+            w.McpTokens.Add(new McpTokenEntry
+            {
+                Name = "默认令牌（旧）",
+                Token = w.McpToken.Trim(),
+                Created = "迁移于 " + DateTime.Now.ToString("yyyy-MM-dd HH:mm")
+            });
+            w.McpToken = "";
+        }
+        RenderTokens();
 
         var att = _config.Attendance;
         ShowPopupCheck.IsChecked = att.ShowCollectPopup;
@@ -556,7 +568,8 @@ public partial class SettingsWindow : Window
         w.Enabled = WebEnabledCheck.IsChecked == true;
         if (int.TryParse(WebPortBox.Text.Trim(), out var port) && port >= 1024 && port <= 65535) w.Port = port;
         w.McpEnabled = McpCheck.IsChecked == true;
-        w.McpToken = McpTokenBox.Text.Trim();
+        // 令牌只走清单；旧单令牌字段保持空，避免两份同时生效
+        w.McpToken = "";
         w.OvertimeEnabled = OtCheck.IsChecked == true;
         w.OvertimeConnectionString = OtConnBox.Text.Trim();
 
@@ -571,6 +584,123 @@ public partial class SettingsWindow : Window
         if (title.Length > 0) att.HrFormTitle = title;
         var cls = HrClassBox.Text.Trim();
         if (cls.Length > 0) att.HrFormClass = cls;
+    }
+
+    // ---------- 访问令牌（一个客户端一把） ----------
+
+    private void RenderTokens()
+    {
+        var list = _config.Web.McpTokens.Select(t => new
+        {
+            t.Name,
+            t.Token,
+            t.Created,
+            Mask = WebHostService.MaskToken(t.Token)
+        }).ToList();
+
+        TokenList.ItemsSource = null;
+        TokenList.ItemsSource = list;
+
+        var empty = list.Count == 0;
+        TokenEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        TokenCountText.Text = empty ? "" : $"共 {list.Count} 把";
+        TokenState.Text = empty
+            ? "不校验 · 局域网内任何客户端都能调"
+            : "已开启 · 请求头要带 Authorization: Bearer <令牌>";
+        TokenState.Foreground = (Brush)FindResource(empty ? "TextMuted" : "Success");
+    }
+
+    private void GenToken_Click(object sender, RoutedEventArgs e)
+    {
+        var name = NewTokenNameBox.Text.Trim();
+        if (name.Length == 0) name = $"令牌 {_config.Web.McpTokens.Count + 1}";
+
+        if (_config.Web.McpTokens.Any(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            MessageBox.Show($"已经有一把叫「{name}」的令牌了，换个名字吧（例如 {name}-2）。",
+                "名字重复", MessageBoxButton.OK, MessageBoxImage.Information);
+            NewTokenNameBox.SelectAll();
+            NewTokenNameBox.Focus();
+            return;
+        }
+
+        var entry = new McpTokenEntry
+        {
+            Name = name,
+            Token = WebHostService.NewToken(),
+            Created = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
+        };
+        _config.Web.McpTokens.Add(entry);
+        _config.Web.McpToken = "";
+        NewTokenNameBox.Text = "";
+        RenderTokens();
+
+        try { Clipboard.SetText(entry.Token); }
+        catch { /* 剪贴板被别的程序占着就算了，行里的「复制」还能补 */ }
+
+        TokenFootHint.Foreground = (Brush)FindResource("Success");
+        TokenFootHint.Text = $"已生成「{name}」并复制到剪贴板；点「保存」后服务自动重启，这把令牌立刻生效。";
+        McpCheck.IsChecked = true;
+    }
+
+    private static string RowToken(object? dataContext)
+        => dataContext?.GetType().GetProperty("Token")?.GetValue(dataContext)?.ToString() ?? "";
+
+    private static string RowName(object? dataContext)
+        => dataContext?.GetType().GetProperty("Name")?.GetValue(dataContext)?.ToString() ?? "";
+
+    private void CopyToken_Click(object sender, RoutedEventArgs e)
+    {
+        var token = RowToken((sender as FrameworkElement)?.DataContext);
+        if (token.Length == 0) return;
+        try { Clipboard.SetText(token); }
+        catch (Exception ex)
+        {
+            MessageBox.Show("复制失败：" + ex.Message, "剪贴板", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        TokenFootHint.Foreground = (Brush)FindResource("Success");
+        TokenFootHint.Text = $"已复制「{RowName((sender as FrameworkElement)?.DataContext)}」的全文（{token.Length} 位）。";
+    }
+
+    private void ResetToken_Click(object sender, RoutedEventArgs e)
+    {
+        var dc = (sender as FrameworkElement)?.DataContext;
+        var token = RowToken(dc);
+        var entry = _config.Web.McpTokens.FirstOrDefault(t => t.Token == token);
+        if (entry is null) return;
+
+        var answer = MessageBox.Show($"把「{entry.Name}」的令牌换成新的？旧的立刻失效，用它的客户端要重新填。",
+            "重置令牌", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.OK) return;
+
+        entry.Token = WebHostService.NewToken();
+        entry.Created = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+        RenderTokens();
+        try { Clipboard.SetText(entry.Token); } catch { }
+
+        TokenFootHint.Foreground = (Brush)FindResource("Success");
+        TokenFootHint.Text = $"「{entry.Name}」已换新并复制到剪贴板；点「保存」后旧的立刻失效。";
+    }
+
+    private void DelToken_Click(object sender, RoutedEventArgs e)
+    {
+        var dc = (sender as FrameworkElement)?.DataContext;
+        var token = RowToken(dc);
+        var entry = _config.Web.McpTokens.FirstOrDefault(t => t.Token == token);
+        if (entry is null) return;
+
+        var answer = MessageBox.Show($"删掉「{entry.Name}」？用这把令牌的客户端马上调不通。",
+            "删除令牌", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.OK) return;
+
+        _config.Web.McpTokens.Remove(entry);
+        RenderTokens();
+
+        TokenFootHint.Foreground = (Brush)FindResource("TextMuted");
+        TokenFootHint.Text = _config.Web.McpTokens.Count == 0
+            ? "令牌删光了：点「保存」后局域网内谁都能调（只建议本机这样用）。"
+            : $"已删掉「{entry.Name}」；点「保存」后生效。";
     }
 
     private void BrowseHr_Click(object sender, RoutedEventArgs e)
