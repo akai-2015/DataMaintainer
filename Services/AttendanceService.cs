@@ -128,9 +128,12 @@ public static class AttendanceService
 
         const string sql = """
             select top 500 a.mark_date, a.mark_time, a.card_no, a.source_id, isnull(a.ip,'') ip,
-                   isnull(e.emp_id,'') emp, isnull(e.name,'') nm, isnull(e.dept_id,'') dept
+                   isnull(e.emp_id,'') emp, isnull(e.name,'') nm,
+                   isnull(d.dept_name, isnull(e.dept_id,'')) dept
               from timer_original_rec a
               left join emp e on e.emp_card_no = a.card_no
+              left join (select dept_id, max(dept_name) dept_name from emp_dept group by dept_id) d
+                     on d.dept_id = e.dept_id
              where a.mark_date = @day
              order by a.mark_time desc
             """;
@@ -156,6 +159,164 @@ public static class AttendanceService
             });
         }
         return list;
+    }
+
+    // ---------- 考勤处理：按人按日汇总 ----------
+
+    /// <summary>一个人的一天的考勤处理结果（入账前直接看这行）。</summary>
+    public sealed class DaySummaryRow
+    {
+        public string EmpId { get; init; } = "";
+        public string Card { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string Dept { get; init; } = "";
+        public string DeptId { get; init; } = "";
+        /// <summary>20261216</summary>
+        public string MarkDate { get; init; } = "";
+        /// <summary>083012</summary>
+        public string FirstTime { get; init; } = "";
+        /// <summary>175509 / 只有一次打卡时为空</summary>
+        public string LastTime { get; init; } = "";
+        public int Punches { get; init; }
+        /// <summary>首末之间的小时数（保留两位，跨零点按 0 处理）</summary>
+        public double Hours { get; init; }
+        /// <summary>正常 / 迟到 / 早退 / 迟到·早退 / 缺卡</summary>
+        public string State { get; init; } = "";
+
+        public string Day => MarkDate.Length == 8
+            ? $"{MarkDate[..4]}-{MarkDate.Substring(4, 2)}-{MarkDate.Substring(6, 2)}"
+            : MarkDate;
+
+        public string Clock(string raw) =>
+            raw.Length >= 4 ? $"{raw[..2]}:{raw.Substring(2, 2)}" : raw;
+
+        public string InTime => Clock(FirstTime);
+
+        public string OutTime => string.IsNullOrWhiteSpace(LastTime) ? "—" : Clock(LastTime);
+
+        public string HoursText => Hours <= 0 ? "—" : Hours.ToString("0.00");
+
+        /// <summary>缺卡 / 迟到 / 早退 / 迟到·早退 才算异常，正常与进行中不算。</summary>
+        public bool Abnormal => State is not ("正常" or "进行中");
+    }
+
+    /// <summary>
+    /// 按「人 + 日」把打卡正本折成一行：首次、末次、次数、工时，并按班次时间判迟到/早退/缺卡。
+    /// 只读 timer_original_rec 和 emp，不改任何数据。
+    /// </summary>
+    public static async Task<List<DaySummaryRow>> DaySummaryAsync(
+        string connectionString, string fromDay, string toDay, AttendanceSettings settings, CancellationToken ct)
+    {
+        const string sql = """
+            select a.card_no, a.mark_date,
+                   min(a.mark_time) first_t, max(a.mark_time) last_t,
+                   count(distinct a.mark_time) cnt,
+                   isnull(max(e.emp_id),'') emp, isnull(max(e.name),'') nm,
+                   isnull(max(e.dept_id),'') dept_id,
+                   isnull(max(d.dept_name), isnull(max(e.dept_id),'')) dept_nm
+              from timer_original_rec a
+              left join emp e on e.emp_card_no = a.card_no
+              left join (select dept_id, max(dept_name) dept_name from emp_dept group by dept_id) d
+                     on d.dept_id = e.dept_id
+             where a.mark_date >= @from and a.mark_date <= @to
+             group by a.card_no, a.mark_date
+             order by a.mark_date desc, emp, first_t
+            """;
+
+        var startMin = ParseClock(settings.ShiftStart, 8 * 60);
+        var endMin = ParseClock(settings.ShiftEnd, 17 * 60 + 30);
+        var grace = Math.Max(0, settings.GraceMinutes);
+        var today = DateTime.Today.ToString("yyyyMMdd");
+        var nowMin = DateTime.Now.Hour * 60 + DateTime.Now.Minute;
+
+        var list = new List<DaySummaryRow>();
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 180 };
+        cmd.Parameters.AddWithValue("@from", fromDay);
+        cmd.Parameters.AddWithValue("@to", toDay);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            var card = r.IsDBNull(0) ? "" : r.GetString(0).Trim();
+            var day = r.IsDBNull(1) ? "" : r.GetString(1).Trim();
+            var first = r.IsDBNull(2) ? "" : r.GetString(2).Trim();
+            var last = r.IsDBNull(3) ? "" : r.GetString(3).Trim();
+            var cnt = r.GetInt32(4);
+
+            var inMin = ParseClock(first, -1);
+            var outMin = ParseClock(last, -1);
+            var single = cnt <= 1 || first == last;
+
+            var hours = 0d;
+            if (!single && inMin >= 0 && outMin > inMin)
+                hours = Math.Round((outMin - inMin) / 60d, 2);
+
+            var late = inMin >= 0 && inMin > startMin + grace;
+            var early = !single && outMin >= 0 && outMin < endMin - grace;
+
+            // 今天还没到下班点：数据本身不完整，单次打卡与未打下班卡都标「进行中」，
+            // 避免把当天还没走的人误判成缺卡/早退；历史日期照常判缺卡、早退。
+            var inProgressDay = day == today && nowMin < endMin - grace;
+            var pending = inProgressDay && !late;
+
+            var state = single
+                ? (inProgressDay ? "进行中" : "缺卡")
+                : late && pending ? "迟到"
+                : late && early ? "迟到·早退"
+                : late ? "迟到"
+                : pending ? "进行中"
+                : early ? "早退"
+                : "正常";
+
+            list.Add(new DaySummaryRow
+            {
+                Card = card,
+                MarkDate = day,
+                FirstTime = first,
+                LastTime = single ? "" : last,
+                Punches = cnt,
+                Hours = hours,
+                State = state,
+                EmpId = r.IsDBNull(5) ? "" : r.GetString(5).Trim(),
+                Name = r.IsDBNull(6) ? "" : r.GetString(6).Trim(),
+                DeptId = r.IsDBNull(7) ? "" : r.GetString(7).Trim(),
+                Dept = r.IsDBNull(8) ? "" : r.GetString(8).Trim()
+            });
+        }
+        return list;
+    }
+
+    /// <summary>把 08:00 / 8:00 / 080000 这类写法折成当天分钟数；解析不出返回 fallback。</summary>
+    public static int ParseClock(string? text, int fallback)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return fallback;
+        var raw = text.Trim().Replace("：", ":").Replace(".", ":");
+
+        // 没有分隔符的纯数字：080000 / 0800 / 800
+        if (!raw.Contains(':'))
+        {
+            if (!raw.All(char.IsDigit)) return fallback;
+            if (raw.Length >= 5)
+            {
+                // HHmmss
+                if (!int.TryParse(raw[..2], out var hh) || !int.TryParse(raw.Substring(2, 2), out var mm)) return fallback;
+                return hh is >= 0 and <= 23 && mm is >= 0 and <= 59 ? hh * 60 + mm : fallback;
+            }
+            if (raw.Length == 4)
+            {
+                if (!int.TryParse(raw[..2], out var hh) || !int.TryParse(raw.Substring(2, 2), out var mm)) return fallback;
+                return hh is >= 0 and <= 23 && mm is >= 0 and <= 59 ? hh * 60 + mm : fallback;
+            }
+            return int.TryParse(raw, out var h3) && h3 is >= 0 and <= 23 ? h3 * 60 : fallback;
+        }
+
+        var parts = raw.Split(':');
+        if (!int.TryParse(parts[0], out var h) || h < 0 || h > 23) return fallback;
+        var m = 0;
+        if (parts.Length > 1 && !int.TryParse(parts[1], out m)) return fallback;
+        if (m < 0 || m > 59) return fallback;
+        return h * 60 + m;
     }
 
     // ---------- 采集记录（本地 JSON，最近 100 条） ----------
