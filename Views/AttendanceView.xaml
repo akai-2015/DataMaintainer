@@ -1,0 +1,211 @@
+<UserControl x:Class="DataMaintainer.Views.AttendanceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="Microsoft YaHei UI" FontSize="13"
+             Background="#F4F6F9">
+
+    <UserControl.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#D8DFE8" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="12,10" />
+        </Style>
+        <Style x:Key="CardTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#1F2733" />
+        </Style>
+        <Style x:Key="Muted" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#7A8797" />
+            <Setter Property="FontSize" Value="11.5" />
+        </Style>
+        <Style x:Key="Cell" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="6,0" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="2.5*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="1.5*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- ① 标题 + 动作 -->
+        <Border Grid.Row="0" Style="{StaticResource Card}" Padding="14,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="考勤采集与设备状态" FontSize="16" FontWeight="SemiBold" Foreground="#1F2733" />
+                    <TextBlock x:Name="SubTitle" Style="{StaticResource Muted}" Margin="0,3,0,0"
+                               Text="每 5 分钟探活 5 台中控考勤机；打卡正本读 timer_original_rec，只读不搬运" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox x:Name="AutoCheck" Content="自动定时" VerticalAlignment="Center" Margin="0,0,12,0"
+                              Click="AutoCheck_Click"
+                              ToolTip="勾上后进入本页就按下面间隔自动探活与同步（关掉程序即停）" />
+                    <Button Content="立即检测" Click="Probe_Click" MinWidth="92" Padding="12,6" />
+                    <Button Content="立即采集" Click="Collect_Click" MinWidth="92" Padding="12,6" Margin="0"
+                            Background="#0F1720" Foreground="White" BorderBrush="#0F1720" FontWeight="SemiBold" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ② 概览 -->
+        <UniformGrid Grid.Row="1" Rows="1" Margin="0,10,0,0">
+            <Border Style="{StaticResource Card}" Margin="0,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="设备在线" Style="{StaticResource Muted}" />
+                    <TextBlock x:Name="OnlineValue" Text="—/—" FontSize="24" FontWeight="SemiBold" Foreground="#0F1720" Margin="0,4,0,0" />
+                    <TextBlock x:Name="OnlineHint" Text="TCP 4370 探活" Style="{StaticResource Muted}" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Margin="0,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="打卡（近 7 天）" Style="{StaticResource Muted}" />
+                    <TextBlock x:Name="WeekValue" Text="—" FontSize="24" FontWeight="SemiBold" Foreground="#0F1720" Margin="0,4,0,0" />
+                    <TextBlock x:Name="TodayHint" Text="今日 — 条" Style="{StaticResource Muted}" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Margin="0,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="最近检测" Style="{StaticResource Muted}" />
+                    <TextBlock x:Name="ProbeValue" Text="—" FontSize="24" FontWeight="SemiBold" Foreground="#0F1720" Margin="0,4,0,0" />
+                    <TextBlock Text="每 5 分钟（可在 config.json 调整）" Style="{StaticResource Muted}" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="最近采集" Style="{StaticResource Muted}" />
+                    <TextBlock x:Name="RunValue" Text="—" FontSize="24" FontWeight="SemiBold" Foreground="#0F1720" Margin="0,4,0,0" />
+                    <TextBlock x:Name="RunHint" Text="尚无记录" Style="{StaticResource Muted}" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- ③ 设备 + 记录 -->
+        <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.05*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource Card}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="考勤机" Style="{StaticResource CardTitle}" />
+                        <TextBlock x:Name="DeviceCountText" Style="{StaticResource Muted}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl x:Name="DeviceList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border BorderBrush="#E6EBF2" BorderThickness="0,0,0,1" Padding="0,5">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="#1F2733" />
+                                                <TextBlock Text="{Binding Detail}" Style="{StaticResource Muted}" Margin="0,2,0,0"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <Border Grid.Column="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center"
+                                                    Background="{Binding BadgeBg}">
+                                                <TextBlock Text="{Binding State}" FontSize="11" Foreground="{Binding BadgeFg}" />
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource Card}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="检测 / 采集记录" Style="{StaticResource CardTitle}" />
+                        <TextBlock Text="最近 20 条，存在 logs\attendance-runs.json" Style="{StaticResource Muted}"
+                                   Margin="8,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <DataGrid x:Name="RunGrid" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EEF2F7"
+                              Background="Transparent" BorderThickness="0" RowHeight="26"
+                              CanUserAddRows="False" CanUserResizeRows="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="时间" Binding="{Binding At}" Width="110" />
+                            <DataGridTextColumn Header="类型" Binding="{Binding Kind}" Width="70" />
+                            <DataGridTextColumn Header="在线" Binding="{Binding OnlineText}" Width="60" />
+                            <DataGridTextColumn Header="新增" Binding="{Binding RowsText}" Width="55" />
+                            <DataGridTextColumn Header="结果" Binding="{Binding ResultText}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- ④ 打卡明细工具条 -->
+        <Grid Grid.Row="3" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="打卡明细" Style="{StaticResource CardTitle}" VerticalAlignment="Center" />
+            <DatePicker x:Name="DayPicker" Grid.Column="1" Width="196" Margin="10,0,0,0"
+                        SelectedDateChanged="DayPicker_SelectedDateChanged" />
+            <Button Grid.Column="2" Content="刷新" Click="RefreshPunches_Click" Margin="8,0,0,0" MinWidth="64" />
+            <Button Grid.Column="3" Content="导出 CSV" Click="Export_Click" MinWidth="80" />
+            <TextBlock x:Name="PunchCountText" Grid.Column="4" Style="{StaticResource Muted}" VerticalAlignment="Center"
+                       HorizontalAlignment="Right" Text="—" />
+        </Grid>
+
+        <!-- ⑤ 打卡明细 -->
+        <Border Grid.Row="4" Style="{StaticResource Card}" Margin="0,6,0,0" Padding="0">
+            <DataGrid x:Name="PunchGrid" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column"
+                      GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EEF2F7"
+                      Background="Transparent" BorderThickness="0" RowHeight="26"
+                      CanUserAddRows="False" CanUserResizeRows="False">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="工号" Binding="{Binding EmpId}" Width="90" />
+                    <DataGridTextColumn Header="卡号" Binding="{Binding Card}" Width="80" />
+                    <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="100" />
+                    <DataGridTextColumn Header="部门" Binding="{Binding Dept}" Width="80" />
+                    <DataGridTextColumn Header="日期" Binding="{Binding Day}" Width="100" />
+                    <DataGridTextColumn Header="打卡时刻" Binding="{Binding Clock}" Width="90" />
+                    <DataGridTextColumn Header="设备" Binding="{Binding DeviceName}" Width="*" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <!-- ⑥ 状态条 -->
+        <Border Grid.Row="5" Margin="0,10,0,0" Padding="10,6" Background="White" BorderBrush="#D8DFE8"
+                BorderThickness="1" CornerRadius="6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusText" Text="就绪" VerticalAlignment="Center" />
+                <TextBlock x:Name="ScheduleText" Grid.Column="1" Text="定时未启动" Foreground="#7A8797"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>
+
