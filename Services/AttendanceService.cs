@@ -191,6 +191,109 @@ public static class AttendanceService
         }
     }
 
+    // ---------- 一次完整执行（界面按钮与全局定时共用） ----------
+
+    public sealed class CollectOutcome
+    {
+        public List<ProbeRow> Probes { get; init; } = new();
+        public int Week { get; init; }
+        public int Today { get; init; }
+        public string LastDate { get; init; } = "";
+        public bool DbOk { get; init; }
+        public string DbError { get; init; } = "";
+        public RunRow Run { get; init; } = new();
+    }
+
+    /// <summary>只探活；record=true 时写一条「检测」记录。</summary>
+    public static async Task<CollectOutcome> ProbeOnceAsync(AppConfig config, bool record, CancellationToken ct)
+    {
+        var devices = config.Attendance.Devices;
+        var probes = await ProbeAsync(devices, config.Attendance.ProbeTimeoutMs, ct);
+        var online = probes.Count(x => x.Online);
+
+        var run = new RunRow
+        {
+            At = DateTime.Now.ToString("MM-dd HH:mm:ss"),
+            Kind = "检测",
+            Total = probes.Count,
+            Online = online,
+            Rows = 0,
+            Ok = online == probes.Count,
+            Message = online == probes.Count
+                ? $"在线 {online}/{probes.Count}"
+                : $"在线 {online}/{probes.Count}，离线：{string.Join("、", probes.Where(x => !x.Online).Select(x => x.Name))}"
+        };
+        if (record) AppendRun(run);
+
+        return new CollectOutcome { Probes = probes, Run = run, DbOk = true };
+    }
+
+    /// <summary>探活 + 核对打卡正本，写一条「采集」记录。打卡只读，不搬运。</summary>
+    public static async Task<CollectOutcome> CollectOnceAsync(AppConfig config, string kind, CancellationToken ct)
+    {
+        var probes = await ProbeAsync(config.Attendance.Devices, config.Attendance.ProbeTimeoutMs, ct);
+        var online = probes.Count(x => x.Online);
+
+        var cs = ResolveConnectionString(config);
+        if (string.IsNullOrWhiteSpace(cs))
+        {
+            var bad = new RunRow
+            {
+                At = DateTime.Now.ToString("MM-dd HH:mm:ss"),
+                Kind = kind,
+                Total = probes.Count,
+                Online = online,
+                Ok = false,
+                Message = "未配置数据库连接，无法核对打卡正本"
+            };
+            AppendRun(bad);
+            return new CollectOutcome { Probes = probes, Run = bad, DbOk = false, DbError = "未配置数据库连接" };
+        }
+
+        int week, today;
+        string last;
+        try
+        {
+            (week, today, last) = await StatsAsync(cs, ct);
+        }
+        catch (Exception ex)
+        {
+            var failed = new RunRow
+            {
+                At = DateTime.Now.ToString("MM-dd HH:mm:ss"),
+                Kind = kind,
+                Total = probes.Count,
+                Online = online,
+                Ok = false,
+                Message = "读取打卡正本失败：" + ex.Message
+            };
+            AppendRun(failed);
+            return new CollectOutcome { Probes = probes, Run = failed, DbOk = false, DbError = ex.Message };
+        }
+
+        var run = new RunRow
+        {
+            At = DateTime.Now.ToString("MM-dd HH:mm:ss"),
+            Kind = kind,
+            Total = probes.Count,
+            Online = online,
+            Rows = 0,
+            Ok = online > 0,
+            Message = $"在线 {online}/{probes.Count}；打卡正本近 7 天 {week:N0} 条，无需搬运"
+        };
+        AppendRun(run);
+
+        return new CollectOutcome
+        {
+            Probes = probes,
+            Week = week,
+            Today = today,
+            LastDate = last,
+            DbOk = true,
+            Run = run
+        };
+    }
+
     /// <summary>打卡正本用哪个库：Attendance.ConnectionString 优先，否则取第一个填了连接串的 SQL Server 目标。</summary>
     public static string ResolveConnectionString(AppConfig config)
     {
