@@ -204,7 +204,7 @@ dotnet publish DataMaintainer.csproj -c Release -r win-x64 --self-contained true
 
 ## 9. 上传 GitHub 与发布新版本
 
-仓库已建好并已设为 **Public**：<https://github.com/akai-2015/DataMaintainer>，当前已发布 `v1.5.0`（含 win-x64 / win-x86 两个 zip 附件）。二进制文件（Assets 图标）和 60MB 的包没法用命令行代传，用下面两个脚本一趟搞定。Token 在 GitHub → Settings → Developer settings → Personal access tokens 生成，勾 `repo` 权限即可。
+仓库已建好并已设为 **Public**：<https://github.com/akai-2015/DataMaintainer>，当前已发布 `v1.5.1`（含 win-x64 / win-x86 两个 zip 附件）。二进制文件（Assets 图标）和 60MB 的包没法用命令行代传，用下面两个脚本一趟搞定。Token 在 GitHub → Settings → Developer settings → Personal access tokens 生成，勾 `repo` 权限即可。
 
 ```powershell
 # ① 首次把本地源码推到 GitHub（含 Assets）
@@ -239,6 +239,9 @@ DataMaintainer/
 
 ## 11. 版本变更
 
+**1.5.1（2026-12-16）**
+- 修掉升级时把**用户已填好的 `config.json` 覆盖成空白模板**的问题：升级脚本解压前先把现有 `config.json` 备份到临时目录，解压后原样还原，日志里会写「已恢复原有 config.json（升级不动配置）」。首次安装（没有 config.json）才保留包里的空白模板。
+
 **1.5.0（2026-12-16）**
 - 修掉「备份失败，本次修改已中止：无法打开备份设备 … 操作系统错误 3」：SQL Server 的备份是**服务器**在写文件，之前的默认目录落在了本机程序目录下，服务器看不到。
 - 「备份到」留空时改为自动取服务器默认备份目录（`InstanceDefaultBackupPath` → 注册表 `BackupDirectory`），并在日志里写明最终用的服务器路径。
@@ -264,5 +267,6 @@ DataMaintainer/
 **1.1.0**
 - 授权码移到「设置」、新增检查更新 / 自动升级 / GitHub 仓库配置。
 - 界面收成「删除」「替换」两个按钮，SQL 全部收进设置。
+
 
 

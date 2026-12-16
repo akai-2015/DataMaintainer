@@ -194,6 +194,16 @@ public static class UpdateService
             Start-Sleep -Milliseconds 800
             Note "旧进程已退出，准备解压"
 
+            # 升级包里的 config.json 是空白模板，绝不能覆盖用户已填好的配置
+            $cfg = Join-Path {{Q(installDir)}} 'config.json'
+            $cfgBak = Join-Path {{Q(scriptDir)}} 'config.before-upgrade.json'
+            if (Test-Path -LiteralPath $cfg) {
+                Copy-Item -LiteralPath $cfg -Destination $cfgBak -Force
+                Note "已备份现有 config.json"
+            } else {
+                Note "没有现有 config.json（首次安装），保留包里的空白模板"
+            }
+
             $ok = $false
             try {
                 Expand-Archive -LiteralPath {{Q(zipPath)}} -DestinationPath {{Q(installDir)}} -Force
@@ -209,6 +219,10 @@ public static class UpdateService
             }
 
             if ($ok) {
+                if (Test-Path -LiteralPath $cfgBak) {
+                    Copy-Item -LiteralPath $cfgBak -Destination $cfg -Force
+                    Note "已恢复原有 config.json（升级不动配置）"
+                }
                 Start-Process -FilePath {{Q(exePath)}} -WorkingDirectory {{Q(installDir)}}
                 Note "已重新启动程序"
             } else {
