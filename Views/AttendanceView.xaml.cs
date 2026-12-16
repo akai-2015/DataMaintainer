@@ -16,11 +16,17 @@ public partial class AttendanceView : UserControl
     private bool _busy;
     private bool _loadedOnce;
     private List<AttendanceService.PunchRow> _punches = new();
+    private List<AttendanceService.DaySummaryRow> _summary = new();
+    private bool _summaryMode;
+    private bool _badOnly;
 
     public AttendanceView()
     {
         InitializeComponent();
         DayPicker.SelectedDate = DateTime.Today;
+        FromPicker.SelectedDate = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        ToPicker.SelectedDate = DateTime.Today;
+        ApplyTabVisual();
     }
 
     /// <summary>用户在这里改「定时采集」时通知主窗口重新排期。</summary>
@@ -46,7 +52,7 @@ public partial class AttendanceView : UserControl
             _loadedOnce = true;
             await ProbeAsync(record: false);
             await LoadStatsAsync();
-            await LoadPunchesAsync();
+            await ReloadCurrentAsync();
         }
     }
 
@@ -64,7 +70,7 @@ public partial class AttendanceView : UserControl
     private async Task RefreshAllAsync()
     {
         await LoadStatsAsync();
-        await LoadPunchesAsync();
+        await ReloadCurrentAsync();
         RefreshScheduleHint();
     }
 
@@ -78,7 +84,14 @@ public partial class AttendanceView : UserControl
             ? $"定时任务：检测 {a.ProbeMinutes}′ / 采集 {a.PullMinutes}′"
             : "定时未启用";
         ScheduleText.Foreground = (Brush)FindResource(a.AutoRefresh ? "Success" : "TextMuted");
+
+        var on = AttendanceService.ParseClock(a.ShiftStart, 8 * 60);
+        var off = AttendanceService.ParseClock(a.ShiftEnd, 17 * 60 + 30);
+        ShiftHint.Text = $"班次 {Clock(on)}–{Clock(off)} · 宽容 {a.GraceMinutes}′";
+        SummaryGrid.ToolTip = $"按「人 + 日」汇总：首次/末次打卡、工时、迟到早退；班次与宽容分钟在「设置 → 考勤与采集」里改";
     }
+
+    private static string Clock(int minutes) => $"{minutes / 60:00}:{minutes % 60:00}";
 
     private void AutoCheck_Click(object sender, RoutedEventArgs e)
     {
@@ -103,11 +116,65 @@ public partial class AttendanceView : UserControl
 
     private async void Collect_Click(object sender, RoutedEventArgs e) => await CollectAsync();
 
-    private async void RefreshPunches_Click(object sender, RoutedEventArgs e) => await LoadPunchesAsync();
+    private async void Refresh_Click(object sender, RoutedEventArgs e) => await ReloadCurrentAsync();
 
     private async void DayPicker_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (IsLoaded && _config is not null) await LoadPunchesAsync();
+        if (IsLoaded && _config is not null && !_summaryMode) await LoadPunchesAsync();
+    }
+
+    private async void RangePicker_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded && _config is not null && _summaryMode) await LoadSummaryAsync();
+    }
+
+    private async void TabPunch_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_summaryMode) return;
+        _summaryMode = false;
+        ApplyTabVisual();
+        await LoadPunchesAsync();
+    }
+
+    private async void TabSummary_Click(object sender, RoutedEventArgs e)
+    {
+        if (_summaryMode) return;
+        _summaryMode = true;
+        ApplyTabVisual();
+        await LoadSummaryAsync();
+    }
+
+    private void ApplyTabVisual()
+    {
+        PunchBar.Visibility = _summaryMode ? Visibility.Collapsed : Visibility.Visible;
+        SummaryBar.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
+        PunchGrid.Visibility = _summaryMode ? Visibility.Collapsed : Visibility.Visible;
+        SummaryGrid.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
+        FilterBadOnlyButton.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
+        Legend.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
+
+        TabPunch.Background = _summaryMode ? Brushes.Transparent : (Brush)FindResource("AccentSoft");
+        TabPunch.Foreground = (Brush)FindResource(_summaryMode ? "TextSoft" : "Accent");
+        TabPunch.FontWeight = _summaryMode ? FontWeights.Normal : FontWeights.SemiBold;
+
+        TabSummary.Background = _summaryMode ? (Brush)FindResource("AccentSoft") : Brushes.Transparent;
+        TabSummary.Foreground = (Brush)FindResource(_summaryMode ? "Accent" : "TextSoft");
+        TabSummary.FontWeight = _summaryMode ? FontWeights.SemiBold : FontWeights.Normal;
+
+        FilterBadOnlyButton.Content = _badOnly ? "显示全部" : "只看异常";
+    }
+
+    private void FilterBadOnly_Click(object sender, RoutedEventArgs e)
+    {
+        _badOnly = !_badOnly;
+        ApplyTabVisual();
+        RenderSummary();
+    }
+
+    private async Task ReloadCurrentAsync()
+    {
+        if (_summaryMode) await LoadSummaryAsync();
+        else await LoadPunchesAsync();
     }
 
     // ---------- 检测 ----------
@@ -181,7 +248,7 @@ public partial class AttendanceView : UserControl
 
             RunHint.Text = outcome.Run.Message;
             LoadRuns();
-            await LoadPunchesAsync();
+            await ReloadCurrentAsync();
 
             PushStatus("采集完成：" + outcome.Run.Message);
             _log?.Write("[考勤] 采集完成：" + outcome.Run.Message);
@@ -261,7 +328,125 @@ public partial class AttendanceView : UserControl
         }
     }
 
+    // ---------- 考勤汇总（按人按日处理） ----------
+
+    private async Task LoadSummaryAsync()
+    {
+        if (_config is null) return;
+        var cs = AttendanceService.ResolveConnectionString(_config);
+        if (string.IsNullOrWhiteSpace(cs))
+        {
+            PunchCountText.Text = "未配置数据库";
+            return;
+        }
+
+        var fromD = FromPicker.SelectedDate ?? new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        var toD = ToPicker.SelectedDate ?? DateTime.Today;
+        if (fromD > toD) (fromD, toD) = (toD, fromD);
+
+        PunchCountText.Text = "正在处理…";
+        try
+        {
+            var rows = await AttendanceService.DaySummaryAsync(
+                cs, fromD.ToString("yyyyMMdd"), toD.ToString("yyyyMMdd"), _config.Attendance, CancellationToken.None);
+            _summary = rows;
+            RenderSummary();
+        }
+        catch (Exception ex)
+        {
+            _summary = new List<AttendanceService.DaySummaryRow>();
+            SummaryGrid.ItemsSource = null;
+            PunchCountText.Text = "处理失败：" + ex.Message;
+        }
+    }
+
+    private void RenderSummary()
+    {
+        var rows = _badOnly ? _summary.Where(r => r.Abnormal).ToList() : _summary;
+        SummaryGrid.ItemsSource = rows
+            .Select(r => new
+            {
+                r.EmpId,
+                Name = string.IsNullOrWhiteSpace(r.Name) ? "未匹配" : r.Name,
+                r.Dept,
+                r.Day,
+                r.InTime,
+                r.OutTime,
+                r.HoursText,
+                r.Punches,
+                r.Card,
+                r.State
+            })
+            .ToList();
+
+        if (_summary.Count == 0)
+        {
+            PunchCountText.Text = "所选区间没有打卡数据";
+            return;
+        }
+
+        var persons = _summary.Select(r => string.IsNullOrWhiteSpace(r.Card) ? r.Name : r.Card).Distinct().Count();
+        var totalHours = _summary.Sum(r => r.Hours);
+        var bad = _summary.Count(r => r.Abnormal);
+        var pending = _summary.Count(r => r.State == "进行中");
+        PunchCountText.Text =
+            $"处理 {_summary.Count:N0} 人日 · 出勤 {persons:N0} 人 · 工时合计 {totalHours:N1} h · 异常 {bad:N0} 条"
+            + (pending > 0 ? $" · 进行中 {pending:N0}" : "")
+            + (_badOnly ? "（只看异常）" : "");
+    }
+
+    // ---------- 导出 ----------
+
     private void Export_Click(object sender, RoutedEventArgs e)
+    {
+        if (_summaryMode)
+        {
+            ExportSummary();
+            return;
+        }
+        ExportPunches();
+    }
+
+    private void ExportSummary()
+    {
+        if (_summary.Count == 0)
+        {
+            MessageBox.Show("当前没有汇总数据可导出。", "导出", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var fromD = FromPicker.SelectedDate ?? DateTime.Today;
+        var toD = ToPicker.SelectedDate ?? DateTime.Today;
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出考勤汇总",
+            FileName = $"考勤汇总_{fromD:yyyyMMdd}-{toD:yyyyMMdd}.csv",
+            Filter = "CSV 文件 (*.csv)|*.csv"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        var sb = new StringBuilder();
+        var a = _config?.Attendance;
+        sb.AppendLine($"# 考勤汇总 {fromD:yyyy-MM-dd} ~ {toD:yyyy-MM-dd}；班次 {a?.ShiftStart}–{a?.ShiftEnd}；宽容 {a?.GraceMinutes} 分钟");
+        sb.AppendLine("工号,卡号,姓名,部门,日期,上班,下班,工时(小时),打卡次数,判定");
+        foreach (var r in _summary)
+        {
+            sb.AppendLine(string.Join(",",
+                Csv(r.EmpId), Csv(r.Card), Csv(r.Name), Csv(r.Dept), r.Day,
+                r.InTime, r.OutTime, r.HoursText, r.Punches.ToString(), r.State));
+        }
+        try
+        {
+            File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
+            PushStatus($"已导出汇总 {_summary.Count} 条 → {dlg.FileName}");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("导出失败：" + ex.Message, "导出", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void ExportPunches()
     {
         if (_punches.Count == 0)
         {
