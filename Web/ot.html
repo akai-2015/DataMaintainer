@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>加班单 · 填报与审核</title>
+<style>
+  :root{
+    --bg:#f4f6fa; --card:#fff; --line:#e6ebf2; --text:#1b2534; --soft:#5c6b7f; --muted:#8a97a8;
+    --accent:#3f8cff; --accent-soft:#eaf2ff; --ok:#0e9f6e; --ok-soft:#e6f7f1; --warn:#c07a00; --warn-soft:#fff5e2;
+    --danger:#d92d20; --danger-soft:#fdeceb; --radius:14px;
+    --shadow:0 1px 2px rgba(20,35,60,.06),0 8px 24px rgba(20,35,60,.06);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.6 "Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif}
+  button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
+  input,select,textarea{font:inherit;color:inherit;background:#fff;border:1px solid var(--line);
+    border-radius:10px;padding:8px 10px;outline:none;width:100%}
+  input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:10px;
+    border:1px solid var(--line);background:#fff;color:var(--text);transition:.16s}
+  .btn:hover{border-color:#cfd9e6;transform:translateY(-1px)}
+  .btn:active{transform:translateY(0)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 4px 12px rgba(63,140,255,.28)}
+  .btn.primary:hover{background:#327bf0}
+  .btn.ghost{color:var(--soft)}
+  .btn.sm{height:28px;padding:0 10px;font-size:12.5px;border-radius:8px}
+  .btn.danger{color:var(--danger);border-color:#f3c9c5}
+  .tag{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;line-height:20px}
+  .tag.draft{background:#eef1f6;color:var(--soft)}
+  .tag.submitted{background:var(--warn-soft);color:var(--warn)}
+  .tag.approved{background:var(--ok-soft);color:var(--ok)}
+  .tag.rejected{background:var(--danger-soft);color:var(--danger)}
+  .wrap{max-width:1180px;margin:0 auto;padding:18px 20px 60px}
+  header{display:flex;align-items:center;gap:14px;margin-bottom:16px}
+  .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#3f8cff,#6aa7ff);
+    color:#fff;display:grid;place-items:center;font-weight:700;box-shadow:var(--shadow)}
+  h1{font-size:16px;margin:0}
+  .sub{color:var(--muted);font-size:12.5px}
+  .who{margin-left:auto;color:var(--soft);font-size:12.5px;display:flex;align-items:center;gap:10px}
+  .card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px}
+  .tabs{display:inline-flex;background:#fff;border:1px solid var(--line);border-radius:12px;padding:3px;gap:2px}
+  .tabs button{padding:6px 14px;border-radius:9px;color:var(--soft);font-size:13px}
+  .tabs button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:10px 8px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{color:var(--muted);font-weight:500;font-size:12.5px}
+  tbody tr:hover{background:#fafcff}
+  td.wrap-cell{white-space:normal;max-width:220px;color:var(--soft)}
+  .empty{padding:36px;text-align:center;color:var(--muted)}
+  .toolbar{display:flex;align-items:center;gap:10px;margin:14px 0 10px}
+  .mask{position:fixed;inset:0;background:rgba(18,28,45,.38);display:none;place-items:center;padding:20px;z-index:50}
+  .mask.on{display:grid}
+  .modal{background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(15,30,55,.24);width:min(880px,96vw);
+    max-height:90vh;overflow:auto}
+  .modal h2{margin:0;font-size:15px}
+  .modal-head{display:flex;align-items:center;padding:16px 18px;border-bottom:1px solid var(--line)}
+  .modal-head .x{margin-left:auto;color:var(--muted);font-size:18px;line-height:1}
+  .modal-body{padding:16px 18px;display:grid;gap:12px}
+  .modal-foot{padding:12px 18px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px}
+  .grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  label.f{display:grid;gap:5px;font-size:12.5px;color:var(--soft)}
+  .hint{color:var(--muted);font-size:12px}
+  .items{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .items .row{display:grid;grid-template-columns:1.6fr .8fr 1.4fr 52px;gap:8px;align-items:center;
+    padding:8px 10px;border-bottom:1px solid var(--line)}
+  .items .row:last-child{border-bottom:0}
+  .items .head{background:#f8fafd;color:var(--muted);font-size:12px}
+  .login{min-height:100vh;display:grid;place-items:center}
+  .login .card{width:min(380px,92vw);padding:26px}
+  .login h1{font-size:18px;margin:10px 0 4px}
+  .err{color:var(--danger);font-size:12.5px;min-height:18px}
+  .toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);background:#1b2534;color:#fff;
+    padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:99}
+  .toast.on{opacity:1;bottom:38px}
+  .stat{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+  .stat .box{flex:1 1 150px;background:#fff;border-radius:12px;padding:12px 14px;box-shadow:var(--shadow)}
+  .stat .k{color:var(--muted);font-size:12px}
+  .stat .v{font-size:20px;font-weight:600;margin-top:2px}
+
+  /* ---- 视觉打磨：背景、卡片、焦点、动效 ---- */
+  body{background:
+    radial-gradient(1200px 500px at 12% -10%, #e9f1ff 0%, rgba(233,241,255,0) 60%),
+    radial-gradient(900px 460px at 92% 0%, #eef8f3 0%, rgba(238,248,243,0) 55%),
+    var(--bg);
+    background-attachment:fixed; -webkit-font-smoothing:antialiased}
+  .card{background:var(--card);border:1px solid rgba(230,235,242,.9);border-radius:var(--radius);
+    box-shadow:var(--shadow);padding:16px;transition:box-shadow .18s}
+  .card:hover{box-shadow:0 1px 2px rgba(20,35,60,.06),0 12px 30px rgba(20,35,60,.08)}
+  .stat .box{position:relative;overflow:hidden;border:1px solid rgba(230,235,242,.9);transition:.18s}
+  .stat .box::after{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);opacity:.85}
+  .stat .box:hover{transform:translateY(-2px);box-shadow:0 1px 2px rgba(20,35,60,.06),0 14px 32px rgba(20,35,60,.10)}
+  .stat .box .v{letter-spacing:.2px}
+  .btn:focus-visible,.tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  thead th{position:sticky;top:0;background:#fff;z-index:2;box-shadow:inset 0 -1px 0 var(--line)}
+  .empty{border:1px dashed var(--line);border-radius:12px;background:#fbfdff}
+  .toolbar .btn.primary{background:linear-gradient(180deg,#4f96ff,#3f8cff)}
+  .logo{background:linear-gradient(135deg,#3f8cff,#7fb6ff)}
+  .mask{backdrop-filter:saturate(1.1) blur(2px);animation:fade .16s ease-out}
+  .modal{animation:pop .18s cubic-bezier(.2,.8,.3,1)}
+  input,select,textarea{transition:border-color .15s,box-shadow .15s}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
+
+  /* ---- 手机/窄屏：文员用手机填单也顺手 ---- */
+  @media (max-width:720px){
+    .wrap{padding:12px 12px 40px}
+    header{gap:10px}
+    .stat .box{flex:1 1 44%}
+    .stat .v{font-size:18px}
+    .grid2,.grid3{grid-template-columns:1fr}
+    .toolbar{flex-wrap:wrap}
+    table{font-size:12.5px}
+    th,td{padding:8px 6px}
+    .col-fill,.col-dept{display:none}
+    .tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+    .tscroll table{min-width:620px}
+    .modal{width:100%;max-height:92vh;border-radius:14px}
+    .items .row{grid-template-columns:1.3fr .7fr 1fr 38px;gap:6px;padding:7px 8px}
+  }
+</style>
+</head>
+<body>
+<div id="loginView" class="login" style="display:none">
+  <div class="card">
+    <div class="logo">加</div>
+    <h1>加班单填报</h1>
+    <div class="sub">各部门文员登录后填单，主管/管理员在这里审核</div>
+    <div style="display:grid;gap:10px;margin-top:18px">
+      <label class="f">账号<input id="lgLogin" autocomplete="username" placeholder="工号或账号"></label>
+      <label class="f">密码<input id="lgPwd" type="password" autocomplete="current-password" placeholder="密码"></label>
+      <div class="err" id="lgErr"></div>
+      <button class="btn primary" style="height:38px;justify-content:center" onclick="doLogin()">登录</button>
+    </div>
+    <div class="hint" style="margin-top:14px">第一次用：管理员账号 admin / admin123，登录后请在「账号」里改掉。</div>
+  </div>
+</div>
+
+<div id="appView" class="wrap" style="display:none">
+  <header>
+    <div class="logo">加</div>
+    <div>
+      <h1>加班单</h1>
+      <div class="sub">填报 · 提交 · 审核 · 导出，一单到底</div>
+    </div>
+    <div class="who">
+      <span id="whoText"></span>
+      <button class="btn ghost sm" onclick="doLogout()">退出</button>
+    </div>
+  </header>
+
+  <div class="stat" id="statBar"></div>
+
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <div class="tabs" id="tabs">
+      <button data-tab="mine" class="on">我的加班单</button>
+      <button data-tab="review" id="tabReview">待审核 <span id="reviewBadge"></span></button>
+      <button data-tab="users" id="tabUsers" style="display:none">账号</button>
+    </div>
+    <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+      <select id="statusFilter" style="width:130px" onchange="loadForms()">
+        <option value="all">全部状态</option>
+        <option value="draft">草稿</option>
+        <option value="submitted">待审核</option>
+        <option value="approved">已通过</option>
+        <option value="rejected">已驳回</option>
+      </select>
+      <button class="btn" onclick="loadForms()">刷新</button>
+      <button class="btn primary" onclick="openEditor()">＋ 新建加班单</button>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:10px;padding:6px 12px 12px">
+    <div class="tscroll">
+    <table>
+      <thead>
+      <tr>
+        <th>单号</th><th>部门</th><th>申请人</th><th>加班日期</th><th>起止</th>
+        <th>时长</th><th>人数</th><th>状态</th><th>填报</th><th style="text-align:right">操作</th>
+      </tr>
+      </thead>
+      <tbody id="formBody"></tbody>
+    </table>
+    </div>
+    <div class="empty" id="formEmpty" style="display:none">这里还没有单子</div>
+  </div>
+
+  <div class="card" id="usersCard" style="margin-top:14px;display:none">
+    <div style="display:flex;align-items:center;margin-bottom:8px">
+      <div><b>账号与权限</b><div class="hint">给各部门文员开账号；文员只能填自己部门的单，主管能看全部并审核</div></div>
+      <button class="btn primary sm" style="margin-left:auto" onclick="openUserEditor()">＋ 开账号</button>
+    </div>
+    <table>
+      <thead><tr><th>账号</th><th>姓名</th><th>部门</th><th>角色</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody id="userBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- 加班单编辑 -->
+<div class="mask" id="editMask">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="editTitle">新建加班单</h2>
+      <button class="x" onclick="closeEditor()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="grid3">
+        <label class="f">部门<select id="fDept"></select></label>
+        <label class="f">申请人<input id="fApplicant" placeholder="谁加班"></label>
+        <label class="f">加班日期<input id="fDate" type="date"></label>
+      </div>
+      <div class="grid3">
+        <label class="f">开始<input id="fStart" type="time" value="18:00"></label>
+        <label class="f">结束<input id="fEnd" type="time" value="21:00"></label>
+        <label class="f">时长（小时）<input id="fHours" type="number" step="0.5" min="0" value="3"></label>
+      </div>
+      <label class="f">加班事由<textarea id="fReason" rows="2" placeholder="例如：产线赶货 / 设备保养 / 月度结账"></textarea></label>
+
+      <div>
+        <div style="display:flex;align-items:center;margin-bottom:6px">
+          <b style="font-size:12.5px">加班人员明细</b>
+          <span class="hint" style="margin-left:8px">按人头填时长；不填就跟着上面的时长</span>
+          <button class="btn sm" style="margin-left:auto" onclick="addItemRow()">＋ 加一行</button>
+        </div>
+        <div class="items">
+          <div class="row head"><div>员工</div><div>时长(h)</div><div>备注</div><div></div></div>
+          <div id="itemRows"></div>
+        </div>
+      </div>
+      <div class="err" id="editErr"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" onclick="closeEditor()">取消</button>
+      <button class="btn" onclick="saveForm(false)">存草稿</button>
+      <button class="btn primary" onclick="saveForm(true)">保存并提交</button>
+    </div>
+  </div>
+</div>
+
+<!-- 账号编辑 -->
+<div class="mask" id="userMask">
+  <div class="modal" style="width:min(560px,96vw)">
+    <div class="modal-head"><h2 id="userTitle">新账号</h2><button class="x" onclick="closeUserEditor()">✕</button></div>
+    <div class="modal-body">
+      <div class="grid2">
+        <label class="f">登录账号<input id="uLogin" placeholder="例如 zhangsan"></label>
+        <label class="f">姓名<input id="uName" placeholder="张三"></label>
+      </div>
+      <div class="grid2">
+        <label class="f">部门<select id="uDept"></select></label>
+        <label class="f">角色<select id="uRole">
+          <option value="clerk">文员（只填本部门）</option>
+          <option value="manager">主管（全部+审核）</option>
+          <option value="admin">管理员（含账号管理）</option>
+        </select></label>
+      </div>
+      <div class="grid2">
+        <label class="f">密码<input id="uPwd" type="text" placeholder="留空=不修改；新账号留空默认 123456"></label>
+        <label class="f">状态<select id="uActive"><option value="1">启用</option><option value="0">停用</option></select></label>
+      </div>
+      <div class="err" id="userErr"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" onclick="closeUserEditor()">取消</button>
+      <button class="btn primary" onclick="saveUser()">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let me=null, forms=[], depts=[], emps=[], users=[], tab='mine', editingItems=[], editingUserId=0, editingFormId=0;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(t){const el=$('toast');el.textContent=t;el.classList.add('on');setTimeout(()=>el.classList.remove('on'),2200);}
+async function api(url,opt){
+  const r=await fetch(url,Object.assign({headers:{'Content-Type':'application/json'}},opt));
+  if(r.status===401){showLogin();throw new Error('未登录');}
+  const j=await r.json().catch(()=>({}));
+  if(j.error) throw new Error(j.error);
+  return j;
+}
+function showLogin(){$('loginView').style.display='grid';$('appView').style.display='none';}
+function showApp(){$('loginView').style.display='none';$('appView').style.display='block';}
+
+async function boot(){
+  try{ me=await api('/ot/api/me'); }
+  catch(e){ showLogin(); return; }
+  await afterLogin();
+}
+async function afterLogin(){
+  showApp();
+  $('whoText').textContent=`${me.displayName||me.login} · ${me.deptName||'未设部门'} · ${me.roleText}`;
+  $('tabUsers').style.display=me.isAdmin?'':'none';
+  if(!me.canReview) document.querySelector('[data-tab="review"]').style.display='none';
+  depts=await api('/ot/api/depts');
+  fillDeptSelect($('fDept'),me); fillDeptSelect($('uDept'),null);
+  if(!me.canReview){ $('fDept').value=me.deptId; $('fDept').disabled=true; }
+  await loadForms();
+}
+async function doLogin(){
+  $('lgErr').textContent='';
+  try{
+    me=await api('/ot/api/login',{method:'POST',body:JSON.stringify({login:$('lgLogin').value,pwd:$('lgPwd').value})});
+    await afterLogin();
+  }catch(e){ $('lgErr').textContent=e.message; }
+}
+async function doLogout(){ await fetch('/ot/api/logout',{method:'POST'}); me=null; showLogin(); }
+
+function fillDeptSelect(sel,user){
+  sel.innerHTML='<option value="">（不指定）</option>'+
+    depts.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
+  if(user&&user.deptId) sel.value=user.deptId;
+}
+
+document.querySelectorAll('#tabs button').forEach(b=>{
+  b.onclick=async()=>{
+    document.querySelectorAll('#tabs button').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on'); tab=b.dataset.tab;
+    $('usersCard').style.display=tab==='users'?'':'none';
+    if(tab==='users') await loadUsers();
+    else await loadForms();
+  };
+});
+
+async function loadForms(){
+  forms=await api('/ot/api/forms?status='+encodeURIComponent($('statusFilter').value));
+  const list=tab==='review'?forms.filter(f=>f.status==='submitted'):forms;
+  $('formBody').innerHTML=list.map(f=>{
+    const acts=[];
+    if(f.status==='draft'){
+      acts.push(`<button class="btn sm" onclick="openEditor(${f.id})">编辑</button>`);
+      acts.push(`<button class="btn sm primary" onclick="doAction(${f.id},'submit')">提交</button>`);
+      acts.push(`<button class="btn sm danger" onclick="doAction(${f.id},'delete')">删</button>`);
+    }
+    if(f.status==='submitted'&&me.canReview){
+      acts.push(`<button class="btn sm primary" onclick="doAction(${f.id},'approve')">通过</button>`);
+      acts.push(`<button class="btn sm danger" onclick="doAction(${f.id},'reject')">驳回</button>`);
+    }
+    if(f.status!=='draft') acts.push(`<button class="btn sm" onclick="location.href='/ot/api/forms/${f.id}.csv'">CSV</button>`);
+    return `<tr>
+      <td>${esc(f.code||'—')}</td><td>${esc(f.deptName)}</td><td>${esc(f.applicant)}</td>
+      <td>${fmtDay(f.otDate)}</td><td>${esc(f.startTime)}–${esc(f.endTime)}</td>
+      <td>${f.hours.toFixed(1)}h</td><td>${f.items.length}</td>
+      <td><span class="tag ${f.status}">${esc(f.statusText)}</span></td>
+      <td>${esc(f.createdBy)}<div class="hint">${esc(f.createdAt)}</div></td>
+      <td style="text-align:right">${acts.join(' ')}</td></tr>`;
+  }).join('');
+  $('formEmpty').style.display=list.length?'none':'';
+  const all=forms;
+  const m=new Date().toISOString().slice(0,7).replace('-','');
+  const cur=all.filter(f=>f.otDate.startsWith(m));
+  $('statBar').innerHTML=`
+    <div class="box"><div class="k">本月单子</div><div class="v">${cur.length}</div></div>
+    <div class="box"><div class="k">待审核</div><div class="v" style="color:var(--warn)">${all.filter(f=>f.status==='submitted').length}</div></div>
+    <div class="box"><div class="k">已通过</div><div class="v" style="color:var(--ok)">${cur.filter(f=>f.status==='approved').length}</div></div>
+    <div class="box"><div class="k">本月审批工时</div><div class="v">${cur.filter(f=>f.status==='approved').reduce((s,f)=>s+f.hours,0).toFixed(1)}<small> h</small></div></div>`;
+  $('reviewBadge').textContent=all.filter(f=>f.status==='submitted').length?'('+all.filter(f=>f.status==='submitted').length+')':'';
+}
+function fmtDay(d){return d&&d.length===8?`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`:d||'';}
+function fmtDayInput(d){return d&&d.length===8?`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`:'';}
+
+// ---------- 编辑 ----------
+async function openEditor(id){
+  editingFormId=id||0;
+  $('editErr').textContent='';
+  const f=id?forms.find(x=>x.id===id):null;
+  $('editTitle').textContent=f?'编辑加班单 '+f.code:'新建加班单';
+  $('fDept').value=f?f.deptId:me.deptId||'';
+  $('fApplicant').value=f?f.applicant:(me.displayName||me.login);
+  $('fDate').value=f?fmtDayInput(f.otDate):new Date().toISOString().slice(0,10);
+  $('fStart').value=f?f.startTime:'18:00';
+  $('fEnd').value=f?f.endTime:'21:00';
+  $('fHours').value=f?f.hours:3;
+  $('fReason').value=f?f.reason:'';
+  editingItems=f?f.items.map(i=>({...i})):[];
+  await refreshEmployees();
+  renderItems();
+  $('editMask').classList.add('on');
+  recalcHours();
+}
+function closeEditor(){$('editMask').classList.remove('on');}
+async function refreshEmployees(){
+  const dept=$('fDept').value;
+  emps=await api('/ot/api/employees'+(dept?'?dept='+encodeURIComponent(dept):''));
+}
+$('fDept').addEventListener('change',async()=>{await refreshEmployees();renderItems();});
+
+function itemRowHtml(i,idx){
+  const opts=emps.map(e=>`<option value="${esc(e.id)}" data-name="${esc(e.name)}" ${e.id===i.empId?'selected':''}>${esc(e.name)} ${esc(e.id)}</option>`).join('');
+  return `<div class="row">
+    <select onchange="setItem(${idx},'empId',this.value,this.selectedOptions[0].dataset.name)">
+      <option value="">选员工…</option>${opts}</select>
+    <input type="number" step="0.5" min="0" value="${i.hours>0?i.hours:''}" placeholder="跟单" onchange="setItem(${idx},'hours',this.value)">
+    <input value="${esc(i.note||'')}" placeholder="备注" onchange="setItem(${idx},'note',this.value)">
+    <button class="btn sm danger" onclick="delItem(${idx})">删</button>
+  </div>`;
+}
+function renderItems(){
+  $('itemRows').innerHTML=editingItems.map((i,idx)=>itemRowHtml(i,idx)).join('');
+}
+function setItem(idx,key,val,name){
+  if(key==='empId'){ editingItems[idx].empId=val; editingItems[idx].empName=name||''; }
+  else if(key==='hours') editingItems[idx].hours=parseFloat(val)||0;
+  else editingItems[idx].note=val;
+}
+function delItem(idx){ editingItems.splice(idx,1); renderItems(); }
+function addItemRow(){ editingItems.push({empId:'',empName:'',hours:0,note:''}); renderItems(); }
+
+function recalcHours(){
+  const s=$('fStart').value,e=$('fEnd').value;
+  if(!s||!e) return;
+  const [sh,sm]=s.split(':').map(Number),[eh,em]=e.split(':').map(Number);
+  let h=(eh*60+em-(sh*60+sm))/60;
+  if(h<0)h=0;
+  $('fHours').value=(Math.round(h*4)/4).toFixed(2).replace(/\.00$/,'');
+}
+$('fStart').addEventListener('change',recalcHours);
+$('fEnd').addEventListener('change',recalcHours);
+
+async function saveForm(submit){
+  $('editErr').textContent='';
+  const d=$('fDate').value.replace(/-/g,'');
+  if(!d||d.length!==8){ $('editErr').textContent='请选加班日期'; return; }
+  const body={
+    id:editingFormId, deptId:$('fDept').value, deptName:$('fDept').selectedOptions[0]?.textContent||'',
+    applicant:$('fApplicant').value, otDate:d,
+    startTime:$('fStart').value, endTime:$('fEnd').value,
+    hours:parseFloat($('fHours').value)||0, reason:$('fReason').value,
+    items:editingItems.filter(i=>i.empId)
+  };
+  try{
+    await api('/ot/api/forms',{method:'POST',body:JSON.stringify(body)});
+    closeEditor();
+    await loadForms();
+    if(submit){
+      const mine=forms.find(f=>f.applicant===body.applicant&&f.otDate===d&&f.status==='draft');
+      if(mine) await doAction(mine.id,'submit',true);
+    }
+    toast(submit?'已提交，等主管审核':'已存草稿');
+  }catch(e){ $('editErr').textContent=e.message; }
+}
+
+async function doAction(id,action,silent){
+  let note='';
+  if(action==='reject'||action==='approve'){
+    const t=action==='approve'?'通过这张加班单？（可留意见）':'驳回这张加班单，写个原因：';
+    note=prompt(t,'')??'';
+    if(action==='reject'&&!note){ toast('驳回要写原因'); return; }
+  }
+  if(action==='delete'&&!confirm('删掉这张草稿？')) return;
+  try{
+    await api(`/ot/api/forms/${id}/${action}`,{method:'POST',body:JSON.stringify({note})});
+    await loadForms();
+    if(!silent) toast('已处理');
+  }catch(e){ alert(e.message); }
+}
+
+// ---------- 账号 ----------
+async function loadUsers(){
+  users=await api('/ot/api/users');
+  $('userBody').innerHTML=users.map(u=>`<tr>
+    <td>${esc(u.login)}</td><td>${esc(u.displayName)}</td><td>${esc(u.deptName||u.deptId)}</td>
+    <td>${u.role==='admin'?'管理员':u.role==='manager'?'主管':'文员'}</td>
+    <td>${u.active?'<span class="tag approved">启用</span>':'<span class="tag rejected">停用</span>'}</td>
+    <td style="text-align:right"><button class="btn sm" onclick="openUserEditor(${u.id})">改</button></td></tr>`).join('');
+}
+function openUserEditor(id){
+  editingUserId=id||0;
+  $('userErr').textContent='';
+  const u=id?users.find(x=>x.id===id):null;
+  $('userTitle').textContent=u?'改账号 '+u.login:'新账号';
+  $('uLogin').value=u?u.login:''; $('uLogin').disabled=!!u;
+  $('uName').value=u?u.displayName:'';
+  $('uDept').value=u?u.deptId:''; $('uRole').value=u?u.role:'clerk';
+  $('uPwd').value=''; $('uActive').value=u?(u.active?'1':'0'):'1';
+  $('userMask').classList.add('on');
+}
+function closeUserEditor(){$('userMask').classList.remove('on');}
+async function saveUser(){
+  $('userErr').textContent='';
+  const body={id:editingUserId,login:$('uLogin').value,pwd:$('uPwd').value,displayName:$('uName').value,
+    deptId:$('uDept').value,deptName:$('uDept').selectedOptions[0]?.textContent||'',
+    role:$('uRole').value,active:$('uActive').value==='1'};
+  try{
+    await api('/ot/api/users',{method:'POST',body:JSON.stringify(body)});
+    closeUserEditor(); await loadUsers(); toast('已保存');
+  }catch(e){ $('userErr').textContent=e.message; }
+}
+
+$('lgPwd').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin();});
+boot();
+</script>
+</body>
+</html>

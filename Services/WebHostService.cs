@@ -1,0 +1,600 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using DataMaintainer.Models;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace DataMaintainer.Services;
+
+/// <summary>
+/// 对外服务（本机 HTTP，一个端口两条路）：
+///   /mcp   —— MCP（Model Context Protocol，JSON-RPC）给豆包等智能体用；
+///   /ot/*  —— 加班单网页，给各部门文员填报、主管审核。
+/// 只在局域网用，不对外暴露；端口、令牌在「设置 → 接口与网页」里改。
+/// </summary>
+public sealed class WebHostService
+{
+    private WebApplication? _app;
+    private Timer? _collectTimer;
+    private readonly Dictionary<string, (OvertimeService.OtUser User, DateTime Expire)> _sessions = new();
+    private readonly Lock _lock = new();
+
+    public bool Running => _app is not null;
+    public string BaseUrl { get; private set; } = "";
+    public string LastError { get; private set; } = "";
+    public int Port { get; private set; }
+
+    public AppConfig? Config { get; private set; }
+    public LogService? Log { get; private set; }
+    public Func<Task<string>>? CollectAsync { get; set; }
+
+    // ---------- 启停 ----------
+
+    public async Task<string> StartAsync(AppConfig config, LogService log, int port)
+    {
+        if (_app is not null) return $"已在运行：{BaseUrl}";
+        Config = config;
+        Log = log;
+        Port = port;
+
+        var cs = ResolveOtCs(config);
+        if (!string.IsNullOrWhiteSpace(cs) && config.Web.OvertimeEnabled)
+        {
+            try
+            {
+                await OvertimeService.EnsureSchemaAsync(cs, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                log.Write("[服务] 加班单表初始化失败：" + ex.Message);
+            }
+        }
+
+        // 端口被别的程序占了就往后面找几个，别让整个服务起不来
+        var candidates = new[] { port }
+            .Concat(Enumerable.Range(1, 9).Select(i => port + i))
+            .ToArray();
+
+        foreach (var p in candidates)
+        {
+            try
+            {
+                var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = Array.Empty<string>() });
+                builder.Logging.ClearProviders();
+                builder.WebHost.UseUrls($"http://0.0.0.0:{p}");
+                builder.Services.AddRouting();
+
+                var app = builder.Build();
+                MapMcp(app);
+                MapOvertime(app);
+
+                app.MapGet("/", () => Results.Text(
+                    $"数据维护助手服务在跑。\nMCP: http://{LocalIp()}:{p}/mcp\n加班单: http://{LocalIp()}:{p}/ot\n",
+                    "text/plain", Encoding.UTF8));
+
+                await app.StartAsync();
+                _app = app;
+                Port = p;
+                BaseUrl = $"http://{LocalIp()}:{p}";
+                LastError = "";
+                log.Write($"[服务] 已启动：{BaseUrl}（MCP {(config.Web.McpEnabled ? "开" : "关")} / 加班单 {(config.Web.OvertimeEnabled ? "开" : "关")}）");
+                return p == port
+                    ? $"已启动：{BaseUrl}"
+                    : $"端口 {port} 被占用，已自动改用 {p}：{BaseUrl}";
+            }
+            catch (Exception ex)
+            {
+                LastError = ex.Message;
+                _app = null;
+                if (!IsPortUnusable(ex))
+                {
+                    log.Write("[服务] 启动失败：" + ex.Message);
+                    return "启动失败：" + ex.Message;
+                }
+                log.Write($"[服务] 端口 {p} 用不了（被占用或被系统保留），换下一个");
+            }
+        }
+
+        return $"启动失败：{port}~{port + 9} 这些端口都用不了，请到「设置 → 接口与网页」换一个。";
+    }
+
+    /// <summary>端口被占用 / 被系统保留（WSAEACCES）都算"换一个再试"，别的错误才真失败。</summary>
+    private static bool IsPortUnusable(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is System.Net.Sockets.SocketException se &&
+                se.SocketErrorCode is System.Net.Sockets.SocketError.AddressAlreadyInUse
+                    or System.Net.Sockets.SocketError.AccessDenied)
+                return true;
+            if (e.Message.Contains("address already in use", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    public async Task StopAsync()
+    {
+        _collectTimer?.Dispose();
+        _collectTimer = null;
+        if (_app is null) return;
+        try
+        {
+            await _app.StopAsync();
+            await _app.DisposeAsync();
+        }
+        catch
+        {
+            // 停不下来也把引用清掉
+        }
+        _app = null;
+        BaseUrl = "";
+        Log?.Write("[服务] 已停止");
+    }
+
+    public static string LocalIp()
+    {
+        try
+        {
+            using var s = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork,
+                System.Net.Sockets.SocketType.Dgram, System.Net.Sockets.ProtocolType.Udp);
+            s.Connect("8.8.8.8", 65530);
+            return (s.LocalEndPoint as IPEndPoint)?.Address.ToString() ?? "127.0.0.1";
+        }
+        catch
+        {
+            return "127.0.0.1";
+        }
+    }
+
+    private static string ResolveOtCs(AppConfig config)
+    {
+        if (!string.IsNullOrWhiteSpace(config.Web.OvertimeConnectionString))
+            return config.Web.OvertimeConnectionString;
+        return AttendanceService.ResolveConnectionString(config);
+    }
+
+    // ---------- MCP ----------
+
+    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = false };
+
+    private void MapMcp(WebApplication app)
+    {
+        app.MapPost("/mcp", async (HttpContext ctx) =>
+        {
+            if (Config is not { Web.McpEnabled: true })
+                return Results.Json(RpcError(null, -32000, "MCP 未启用"), JsonOpts);
+
+            var token = Config.Web.McpToken;
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                var auth = ctx.Request.Headers.Authorization.ToString();
+                if (!string.Equals(auth, "Bearer " + token, StringComparison.Ordinal))
+                    return Results.Json(RpcError(null, -32001, "令牌不对"), JsonOpts, statusCode: 401);
+            }
+
+            JsonNode? body;
+            try
+            {
+                body = await JsonNode.ParseAsync(ctx.Request.Body);
+            }
+            catch
+            {
+                return Results.Json(RpcError(null, -32700, "JSON 解析失败"), JsonOpts);
+            }
+
+            if (body is not JsonObject req) return Results.Json(RpcError(null, -32600, "请求格式不对"), JsonOpts);
+
+            var id = req["id"];
+            var method = req["method"]?.GetValue<string>() ?? "";
+            var p = req["params"] as JsonObject;
+
+            // 通知类：不回包
+            if (method.StartsWith("notifications/", StringComparison.Ordinal))
+                return Results.StatusCode(202);
+
+            switch (method)
+            {
+                case "initialize":
+                    ctx.Response.Headers["Mcp-Session-Id"] = Guid.NewGuid().ToString("N");
+                    return Results.Json(RpcOk(id, new
+                    {
+                        protocolVersion = "2025-06-18",
+                        capabilities = new { tools = new { listChanged = false } },
+                        serverInfo = new { name = "data-maintainer", version = UpdateService.VersionText },
+                        instructions = "企业 HR 运维助手：查考勤设备、打卡明细、按人日汇总、触发采集、对账 HR 日台帐、看加班单。"
+                    }), JsonOpts);
+
+                case "ping":
+                    return Results.Json(RpcOk(id, new { }), JsonOpts);
+
+                case "tools/list":
+                    return Results.Json(RpcOk(id, new { tools = McpTools.Describe() }), JsonOpts);
+
+                case "tools/call":
+                    var name = p?["name"]?.GetValue<string>() ?? "";
+                    var args = p?["arguments"] as JsonObject;
+                    try
+                    {
+                        var text = await CallToolAsync(name, args ?? new JsonObject());
+                        return Results.Json(RpcOk(id, new
+                        {
+                            content = new object[] { new { type = "text", text } },
+                            isError = false
+                        }), JsonOpts);
+                    }
+                    catch (Exception ex)
+                    {
+                        return Results.Json(RpcOk(id, new
+                        {
+                            content = new object[] { new { type = "text", text = "出错：" + ex.Message } },
+                            isError = true
+                        }), JsonOpts);
+                    }
+
+                default:
+                    return Results.Json(RpcError(id, -32601, "不认识的方法：" + method), JsonOpts);
+            }
+        });
+
+        app.MapGet("/mcp", () => Results.Text(
+            "这是 MCP 端点，请用 POST（JSON-RPC 2.0）。示例：\n" +
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n", "text/plain", Encoding.UTF8));
+    }
+
+    private static JsonObject RpcOk(JsonNode? id, object result) => new()
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = id?.DeepClone(),
+        ["result"] = JsonSerializer.SerializeToNode(result)
+    };
+
+    private static JsonObject RpcError(JsonNode? id, int code, string message) => new()
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = id?.DeepClone(),
+        ["error"] = new JsonObject { ["code"] = code, ["message"] = message }
+    };
+
+    private async Task<string> CallToolAsync(string name, JsonObject args)
+    {
+        var config = Config!;
+        var cs = AttendanceService.ResolveConnectionString(config);
+        var ct = CancellationToken.None;
+
+        string A(string key, string fallback = "") =>
+            args[key] is JsonNode n ? (n.GetValue<object>()?.ToString() ?? fallback) : fallback;
+
+        switch (name)
+        {
+            case "attendance_devices":
+            {
+                var probes = await AttendanceService.ProbeAsync(config.Attendance.Devices,
+                    config.Attendance.ProbeTimeoutMs, ct);
+                var counts = string.IsNullOrWhiteSpace(cs)
+                    ? new Dictionary<string, (int, int, string)>()
+                    : await AttendanceService.CountsBySourceAsync(cs, ct);
+                var lines = probes.Select(p =>
+                {
+                    counts.TryGetValue(p.SourceId, out var c);
+                    return $"{p.Name}（{p.Ip}，源{p.SourceId}）：{(p.Online ? "在线" : "离线 " + p.Error)}，" +
+                           $"今日 {c.Item1} 条，近7天 {c.Item2} 条，最后 {c.Item3}";
+                });
+                return $"共 {probes.Count} 台，在线 {probes.Count(x => x.Online)} 台\n" + string.Join("\n", lines);
+            }
+
+            case "attendance_stats":
+            {
+                var (week, today, last) = await AttendanceService.StatsAsync(cs, ct);
+                return $"近 7 天打卡 {week:N0} 条；今日 {today:N0} 条；最新一条日期 {last}";
+            }
+
+            case "attendance_punches":
+            {
+                var day = A("day", DateTime.Today.ToString("yyyyMMdd"));
+                var rows = await AttendanceService.PunchesAsync(cs, day, ct);
+                var sb = new StringBuilder($"{(rows.Count == 0 ? "没有打卡" : $"共 {rows.Count} 条（最多 500）")}\n");
+                foreach (var r in rows.Take(200))
+                    sb.AppendLine($"{r.Day} {r.Clock} {r.EmpId} {r.Name} {r.Dept} 卡号{r.Card} 设备{AttendanceService.SourceName(config, r.SourceId)}");
+                return sb.ToString().TrimEnd();
+            }
+
+            case "attendance_summary":
+            {
+                var days = int.TryParse(A("days", "7"), out var d) ? Math.Clamp(d, 1, 31) : 7;
+                var to = DateTime.Today;
+                var from = to.AddDays(-(days - 1));
+                var fromDay = A("from", from.ToString("yyyyMMdd"));
+                var toDay = A("to", to.ToString("yyyyMMdd"));
+                var badOnly = A("bad_only") is "true" or "1";
+                var rows = await AttendanceService.DaySummaryAsync(cs, fromDay, toDay, config.Attendance, ct);
+                var show = badOnly ? rows.Where(r => r.Abnormal).ToList() : rows;
+                var sb = new StringBuilder();
+                sb.AppendLine($"{fromDay}~{toDay} 处理 {rows.Count} 人日，出勤 {rows.Select(r => r.Card).Distinct().Count()} 人，" +
+                              $"工时 {rows.Sum(r => r.Hours):0.0} h，异常 {rows.Count(r => r.Abnormal)} 条");
+                foreach (var r in show.Take(200))
+                    sb.AppendLine($"{r.Day} {r.EmpId} {r.Name} {r.Dept} 上班{r.InTime} 下班{r.OutTime} 工时{r.HoursText} {r.State}");
+                return sb.ToString().TrimEnd();
+            }
+
+            case "attendance_collect":
+                if (CollectAsync is null) return "采集功能未接上界面，请先打开工具的「考勤与采集」页。";
+                return await CollectAsync();
+
+            case "hr_process_open":
+                return HrBridgeService.BringUpProcessWindow(config).Message;
+
+            case "hr_reconcile":
+            {
+                var day = A("day", DateTime.Today.ToString("yyyyMMdd"));
+                var rec = await HrBridgeService.ReconcileAsync(config, day, ct);
+                return rec.Summary + (rec.Missing.Count > 0
+                    ? "\n没进台账的工号：" + string.Join("、", rec.Missing)
+                    : "");
+            }
+
+            case "overtime_list":
+            {
+                var otCs = ResolveOtCs(config);
+                if (string.IsNullOrWhiteSpace(otCs)) return "没配置加班单用的库。";
+                var admin = new OvertimeService.OtUser { Login = "mcp", Role = "admin" };
+                var forms = await OvertimeService.FormsAsync(otCs, admin, A("status", "all"), ct, 50);
+                if (forms.Count == 0) return "还没有加班单。";
+                var sb = new StringBuilder($"最近 {forms.Count} 张：\n");
+                foreach (var f in forms)
+                    sb.AppendLine($"{f.Code} {f.DeptName} {f.Applicant} {f.OtDate} {f.StartTime}-{f.EndTime} " +
+                                  $"{f.Hours:0.##}h {f.Items.Count}人 {OvertimeService.StatusText(f.Status)}");
+                return sb.ToString().TrimEnd();
+            }
+
+            case "overtime_stats":
+            {
+                var otCs = ResolveOtCs(config);
+                if (string.IsNullOrWhiteSpace(otCs)) return "没配置加班单用的库。";
+                var admin = new OvertimeService.OtUser { Login = "mcp", Role = "admin" };
+                var forms = await OvertimeService.FormsAsync(otCs, admin, "all", ct, 500);
+                var month = DateTime.Today.ToString("yyyyMM");
+                var cur = forms.Where(f => f.OtDate.StartsWith(month)).ToList();
+                return $"本月 {cur.Count} 张，待审 {cur.Count(f => f.Status == "submitted")} 张，" +
+                       $"已通过 {cur.Count(f => f.Status == "approved")} 张，" +
+                       $"合计 {cur.Where(f => f.Status == "approved").Sum(f => f.Hours):0.##} 小时；" +
+                       $"全部待审 {forms.Count(f => f.Status == "submitted")} 张";
+            }
+
+            default:
+                throw new InvalidOperationException("没有这个工具：" + name);
+        }
+    }
+
+    // ---------- 加班单网页 ----------
+
+    private void MapOvertime(WebApplication app)
+    {
+        app.MapGet("/ot", (HttpContext ctx) =>
+        {
+            if (Config is not { Web.OvertimeEnabled: true })
+                return Results.Text("加班单网页未启用（设置 → 接口与网页）。", "text/plain", Encoding.UTF8);
+            return Results.Content(LoadHtml("ot.html"), "text/html; charset=utf-8");
+        });
+
+        app.MapPost("/ot/api/login", async (HttpContext ctx) =>
+        {
+            var cs = ResolveOtCs(Config!);
+            if (string.IsNullOrWhiteSpace(cs)) return Results.Json(new { error = "没配置数据库" });
+            var body = await ReadJsonAsync(ctx);
+            var login = body["login"]?.ToString() ?? "";
+            var pwd = body["pwd"]?.ToString() ?? "";
+            var user = await OvertimeService.LoginAsync(cs, login, pwd, CancellationToken.None);
+            if (user is null || !user.Active) return Results.Json(new { error = "账号或密码不对（或已停用）" });
+
+            var sid = Guid.NewGuid().ToString("N");
+            lock (_lock) _sessions[sid] = (user, DateTime.Now.AddHours(10));
+            ctx.Response.Cookies.Append("ot_sid", sid, new CookieOptions
+            {
+                HttpOnly = true,
+                SameSite = SameSiteMode.Lax,
+                Expires = DateTimeOffset.Now.AddHours(10)
+            });
+            return Results.Json(Me(user));
+        });
+
+        app.MapPost("/ot/api/logout", (HttpContext ctx) =>
+        {
+            if (ctx.Request.Cookies.TryGetValue("ot_sid", out var sid))
+                lock (_lock) _sessions.Remove(sid);
+            ctx.Response.Cookies.Delete("ot_sid");
+            return Results.Json(new { ok = true });
+        });
+
+        app.MapGet("/ot/api/me", (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            return user is null ? Results.Json(new { error = "未登录" }, statusCode: 401) : Results.Json(Me(user));
+        });
+
+        app.MapGet("/ot/api/depts", async (HttpContext ctx) =>
+        {
+            if (CurrentUser(ctx) is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var list = await OvertimeService.DeptsAsync(cs, CancellationToken.None);
+            return Results.Json(list.Select(d => new { id = d.DeptId, name = d.DeptName }));
+        });
+
+        app.MapGet("/ot/api/employees", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var dept = ctx.Request.Query["dept"].ToString();
+            var list = await OvertimeService.EmployeesAsync(cs, string.IsNullOrWhiteSpace(dept) ? null : dept,
+                CancellationToken.None);
+            return Results.Json(list.Select(e => new { id = e.EmpId, name = e.Name, dept = e.Dept }));
+        });
+
+        app.MapGet("/ot/api/forms", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var status = ctx.Request.Query["status"].ToString();
+            var forms = await OvertimeService.FormsAsync(cs, user, status, CancellationToken.None);
+            return Results.Json(forms.Select(f => new
+            {
+                f.Id, f.Code, f.DeptId, f.DeptName, f.Applicant, f.OtDate, f.StartTime, f.EndTime, f.Hours,
+                f.Reason, f.Status, statusText = OvertimeService.StatusText(f.Status), f.CreatedBy,
+                createdAt = f.CreatedAt.ToString("MM-dd HH:mm"), f.ReviewedBy, f.ReviewNote,
+                items = f.Items.Select(i => new { i.EmpId, i.EmpName, i.Hours, i.Note })
+            }));
+        });
+
+        app.MapPost("/ot/api/forms", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var b = await ReadJsonAsync(ctx);
+            var items = new List<OvertimeService.ItemRow>();
+            if (b["items"] is JsonArray arr)
+            {
+                foreach (var it in arr.OfType<JsonObject>())
+                    items.Add(new OvertimeService.ItemRow
+                    {
+                        EmpId = it["empId"]?.ToString() ?? "",
+                        EmpName = it["empName"]?.ToString() ?? "",
+                        Hours = double.TryParse(it["hours"]?.ToString(), out var hh) ? hh : 0,
+                        Note = it["note"]?.ToString() ?? ""
+                    });
+            }
+
+            var deptId = user.CanReview ? (b["deptId"]?.ToString() ?? user.DeptId) : user.DeptId;
+            var deptName = user.CanReview ? (b["deptName"]?.ToString() ?? user.DeptName) : user.DeptName;
+            if (string.IsNullOrWhiteSpace(deptName))
+            {
+                var depts = await OvertimeService.DeptsAsync(cs, CancellationToken.None);
+                deptName = depts.FirstOrDefault(d => d.DeptId == deptId).DeptName ?? "";
+            }
+
+            var err = await OvertimeService.SaveFormAsync(cs, user,
+                int.TryParse(b["id"]?.ToString(), out var id) ? id : 0,
+                deptId, deptName,
+                b["applicant"]?.ToString() ?? user.DisplayName,
+                b["otDate"]?.ToString() ?? "",
+                b["startTime"]?.ToString() ?? "",
+                b["endTime"]?.ToString() ?? "",
+                double.TryParse(b["hours"]?.ToString(), out var hrs) ? hrs : 0,
+                b["reason"]?.ToString() ?? "",
+                items, CancellationToken.None);
+
+            return Results.Json(err == "" ? new { ok = true } : new { error = err });
+        });
+
+        app.MapPost("/ot/api/forms/{id:int}/{action}", async (HttpContext ctx, int id, string action) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var b = await ReadJsonAsync(ctx);
+            var err = await OvertimeService.SetStatusAsync(cs, user, id, action,
+                b["note"]?.ToString() ?? "", CancellationToken.None);
+            return Results.Json(err == "" ? new { ok = true } : new { error = err });
+        });
+
+        app.MapGet("/ot/api/forms/{id:int}.csv", async (HttpContext ctx, int id) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.StatusCode(401);
+            var cs = ResolveOtCs(Config!);
+            var csv = await OvertimeService.CsvAsync(cs, id, CancellationToken.None);
+            if (csv == "") return Results.NotFound();
+            return Results.File(new UTF8Encoding(true).GetBytes(csv), "text/csv; charset=utf-8",
+                $"加班单_{id}_{DateTime.Now:yyyyMMdd}.csv");
+        });
+
+        app.MapGet("/ot/api/users", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            if (!user.IsAdmin) return Results.Json(new { error = "只有管理员能管账号" }, statusCode: 403);
+            var cs = ResolveOtCs(Config!);
+            var users = await OvertimeService.UsersAsync(cs, CancellationToken.None);
+            return Results.Json(users.Select(u => new
+            {
+                u.Id, u.Login, u.DisplayName, u.DeptId, u.DeptName, u.Role, u.Active
+            }));
+        });
+
+        app.MapPost("/ot/api/users", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            if (!user.IsAdmin) return Results.Json(new { error = "只有管理员能管账号" }, statusCode: 403);
+            var cs = ResolveOtCs(Config!);
+            var b = await ReadJsonAsync(ctx);
+            var err = await OvertimeService.SaveUserAsync(cs,
+                int.TryParse(b["id"]?.ToString(), out var id) ? id : 0,
+                b["login"]?.ToString() ?? "",
+                b["pwd"]?.ToString() ?? "",
+                b["displayName"]?.ToString() ?? "",
+                b["deptId"]?.ToString() ?? "",
+                b["deptName"]?.ToString() ?? "",
+                b["role"]?.ToString() ?? "clerk",
+                b["active"] is null || b["active"]!.GetValue<bool>(), CancellationToken.None);
+            return Results.Json(err == "" ? new { ok = true } : new { error = err });
+        });
+    }
+
+    private object Me(OvertimeService.OtUser u) => new
+    {
+        u.Login, u.DisplayName, u.DeptId, u.DeptName, u.Role,
+        u.CanReview, u.IsAdmin,
+        roleText = u.Role switch { "admin" => "管理员", "manager" => "主管", _ => "文员" }
+    };
+
+    private OvertimeService.OtUser? CurrentUser(HttpContext ctx)
+    {
+        if (!ctx.Request.Cookies.TryGetValue("ot_sid", out var sid)) return null;
+        lock (_lock)
+        {
+            if (!_sessions.TryGetValue(sid, out var s)) return null;
+            if (s.Expire < DateTime.Now)
+            {
+                _sessions.Remove(sid);
+                return null;
+            }
+            _sessions[sid] = (s.User, DateTime.Now.AddHours(10));
+            return s.User;
+        }
+    }
+
+    private static async Task<JsonObject> ReadJsonAsync(HttpContext ctx)
+    {
+        try
+        {
+            var node = await JsonNode.ParseAsync(ctx.Request.Body);
+            return node as JsonObject ?? new JsonObject();
+        }
+        catch
+        {
+            return new JsonObject();
+        }
+    }
+
+    private static string LoadHtml(string name)
+    {
+        var asm = Assembly.GetExecutingAssembly();
+        var res = asm.GetManifestResourceNames().FirstOrDefault(n => n.EndsWith(name, StringComparison.OrdinalIgnoreCase));
+        if (res is null) return "<h1>页面资源缺失：" + name + "</h1>";
+        using var s = asm.GetManifestResourceStream(res)!;
+        using var r = new StreamReader(s, Encoding.UTF8);
+        return r.ReadToEnd();
+    }
+}
+

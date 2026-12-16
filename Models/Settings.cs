@@ -30,7 +30,35 @@ public sealed class AppConfig
     /// <summary>考勤机采集设置（左侧菜单「考勤与采集」用）。</summary>
     public AttendanceSettings Attendance { get; set; } = new();
 
+    /// <summary>对外服务：MCP 接口 + 加班单网页。</summary>
+    public WebSettings Web { get; set; } = new();
+
     public List<TargetConfig> Targets { get; set; } = new();
+}
+
+/// <summary>
+/// 对外服务（本机 HTTP）：一路 MCP（给豆包等智能体用），一路加班单网页（给各部门文员用）。
+/// 同一个端口，MCP 在 /mcp，网页在 /ot。
+/// </summary>
+public sealed class WebSettings
+{
+    /// <summary>启动时一起启动（关掉就只跑桌面功能）。</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>监听端口（局域网内其他电脑用 http://本机IP:端口 访问）。</summary>
+    public int Port { get; set; } = 18080;
+
+    /// <summary>MCP 接口开关。</summary>
+    public bool McpEnabled { get; set; } = true;
+
+    /// <summary>MCP 访问令牌；留空则不校验（只在可信局域网里这样用）。</summary>
+    public string McpToken { get; set; } = "";
+
+    /// <summary>加班单网页开关。</summary>
+    public bool OvertimeEnabled { get; set; } = true;
+
+    /// <summary>加班单网页所在库（留空就用考勤库）。</summary>
+    public string OvertimeConnectionString { get; set; } = "";
 }
 
 /// <summary>考勤与采集：5 台中控考勤机的探活与打卡读取。</summary>
@@ -63,8 +91,26 @@ public sealed class AttendanceSettings
     /// <summary>自动处理时往前覆盖的天数（含当天）。</summary>
     public int ProcessDays { get; set; } = 7;
 
+    /// <summary>采集成功后弹窗，逐台显示每台考勤机今天采到多少条。</summary>
+    public bool ShowCollectPopup { get; set; } = true;
+
+    /// <summary>定时采集也弹窗（关了就只有手动采集弹）。</summary>
+    public bool PopupOnScheduledToo { get; set; } = true;
+
     /// <summary>打卡正本所在的库（留空就用第一个填了连接串的 SQL Server 目标）。</summary>
     public string ConnectionString { get; set; } = "";
+
+    /// <summary>HR 客户端启动器（oclient.exe）；「处理」按钮用它把 HR 叫起来。</summary>
+    public string HrLauncher { get; set; } = @"C:\Users\Administrator\Desktop\hrm_setup\oclient.exe";
+
+    /// <summary>HR 客户端进程名。</summary>
+    public string HrProcessName { get; set; } = "client.ex";
+
+    /// <summary>「打卡记录日常处理」窗口的类名（Delphi 窗体类）。</summary>
+    public string HrFormClass { get; set; } = "TForm_Timer_Original_Rec_Process";
+
+    /// <summary>「打卡记录日常处理」窗口标题。</summary>
+    public string HrFormTitle { get; set; } = "打卡记录日常处理";
 
     public List<AttDevice> Devices { get; set; } = new()
     {

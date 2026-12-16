@@ -38,6 +38,7 @@ public partial class SettingsWindow : Window
         VersionText.Text = $"当前版本 v{UpdateService.VersionText}";
 
         LoadAttendance();
+        LoadWeb();
 
         if (_config.Targets.Count == 0)
             _config.Targets.Add(new TargetConfig { Name = "新目标" });
@@ -59,6 +60,7 @@ public partial class SettingsWindow : Window
         PaneBackup.Visibility = pane == "backup" ? Visibility.Visible : Visibility.Collapsed;
         PaneAuth.Visibility = pane == "auth" ? Visibility.Visible : Visibility.Collapsed;
         PaneAttendance.Visibility = pane == "attendance" ? Visibility.Visible : Visibility.Collapsed;
+        PaneWeb.Visibility = pane == "web" ? Visibility.Visible : Visibility.Collapsed;
         PaneSql.Visibility = pane == "sql" ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -224,6 +226,7 @@ public partial class SettingsWindow : Window
         _config.Update.CheckOnStartup = AutoUpdateCheck.IsChecked == true;
 
         SaveAttendance();
+        SaveWeb();
 
         var noBackupDir = _config.Targets
             .Where(t => !t.IsAccess && !t.SkipBackup && string.IsNullOrWhiteSpace(t.BackupDirectory))
@@ -313,6 +316,60 @@ public partial class SettingsWindow : Window
             });
         }
         att.Devices = devices.Count > 0 ? devices : att.Devices;
+    }
+
+    // ---------- 接口与网页 ----------
+
+    private void LoadWeb()
+    {
+        var w = _config.Web;
+        WebEnabledCheck.IsChecked = w.Enabled;
+        WebPortBox.Text = w.Port.ToString();
+        McpCheck.IsChecked = w.McpEnabled;
+        McpTokenBox.Text = w.McpToken;
+        OtCheck.IsChecked = w.OvertimeEnabled;
+        OtConnBox.Text = w.OvertimeConnectionString;
+
+        var att = _config.Attendance;
+        ShowPopupCheck.IsChecked = att.ShowCollectPopup;
+        PopupScheduledCheck.IsChecked = att.PopupOnScheduledToo;
+        HrLauncherBox.Text = att.HrLauncher;
+        HrProcBox.Text = att.HrProcessName;
+        HrTitleBox.Text = att.HrFormTitle;
+        HrClassBox.Text = att.HrFormClass;
+    }
+
+    private void SaveWeb()
+    {
+        var w = _config.Web;
+        w.Enabled = WebEnabledCheck.IsChecked == true;
+        if (int.TryParse(WebPortBox.Text.Trim(), out var port) && port >= 1024 && port <= 65535) w.Port = port;
+        w.McpEnabled = McpCheck.IsChecked == true;
+        w.McpToken = McpTokenBox.Text.Trim();
+        w.OvertimeEnabled = OtCheck.IsChecked == true;
+        w.OvertimeConnectionString = OtConnBox.Text.Trim();
+
+        var att = _config.Attendance;
+        att.ShowCollectPopup = ShowPopupCheck.IsChecked == true;
+        att.PopupOnScheduledToo = PopupScheduledCheck.IsChecked == true;
+        var launcher = HrLauncherBox.Text.Trim();
+        if (launcher.Length > 0) att.HrLauncher = launcher;
+        var proc = HrProcBox.Text.Trim();
+        if (proc.Length > 0) att.HrProcessName = proc;
+        var title = HrTitleBox.Text.Trim();
+        if (title.Length > 0) att.HrFormTitle = title;
+        var cls = HrClassBox.Text.Trim();
+        if (cls.Length > 0) att.HrFormClass = cls;
+    }
+
+    private void BrowseHr_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "选 HR 客户端的启动器（oclient.exe）",
+            Filter = "程序 (*.exe)|*.exe|所有文件 (*.*)|*.*"
+        };
+        if (dlg.ShowDialog() == true) HrLauncherBox.Text = dlg.FileName;
     }
 }
 

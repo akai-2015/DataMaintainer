@@ -1,0 +1,73 @@
+<Window x:Class="DataMaintainer.Views.HrProcessWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="处理 · HR 打卡记录日常处理" Width="560" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        FontFamily="Microsoft YaHei UI" FontSize="13"
+        Background="{StaticResource Bg}"
+        UseLayoutRounding="True">
+
+    <Border Background="{StaticResource CardBg}" Padding="22,20">
+        <StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <Border Width="34" Height="34" CornerRadius="10" Background="{StaticResource AccentSoft}"
+                        VerticalAlignment="Top">
+                    <TextBlock Text="↗" FontSize="16" Foreground="{StaticResource Accent}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Margin="12,0,0,0">
+                    <TextBlock Text="已把 HR 摆到最前：在那边点「处理」" Style="{StaticResource H2}" />
+                    <TextBlock x:Name="SubText" Style="{StaticResource Caption}" Margin="0,4,0,0"
+                               Text="点完回来这张表就对得上" />
+                </StackPanel>
+            </StackPanel>
+
+            <Border Background="{StaticResource AccentSoft}" CornerRadius="9" Padding="12,10" Margin="0,16,0,0">
+                <TextBlock x:Name="HowText" TextWrapping="Wrap" FontSize="12"
+                           Foreground="{StaticResource Accent}"
+                           Text="步骤：① 在 HR 的「打卡记录日常处理」里点「处理」生成日台帐 → ② 回到这里点「重新对账」，看有没有人没进台账 → ③ 确认无误再去入账。" />
+            </Border>
+
+            <UniformGrid Rows="1" Margin="0,14,0,0">
+                <Border Style="{StaticResource CardTight}" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock Text="我们算出出勤" Style="{StaticResource Caption}" />
+                        <TextBlock x:Name="OurValue" Text="—" Style="{StaticResource Metric}" Margin="0,4,0,0" />
+                        <TextBlock Text="按打卡正本折" Style="{StaticResource Caption}" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource CardTight}" Margin="0,0,8,0">
+                    <StackPanel>
+                        <TextBlock Text="HR 日台帐" Style="{StaticResource Caption}" />
+                        <TextBlock x:Name="HrValue" Text="—" Style="{StaticResource Metric}" Margin="0,4,0,0" />
+                        <TextBlock x:Name="HrHint" Text="timer_list" Style="{StaticResource Caption}" />
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource CardTight}" Margin="0">
+                    <StackPanel>
+                        <TextBlock Text="还没进台账" Style="{StaticResource Caption}" />
+                        <TextBlock x:Name="MissValue" Text="—" Style="{StaticResource Metric}" Margin="0,4,0,0" />
+                        <TextBlock Text="人对不上" Style="{StaticResource Caption}" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+
+            <TextBlock x:Name="MissTitle" Text="没进台账的工号" Style="{StaticResource FieldLabel}"
+                       Margin="0,14,0,6" Visibility="Collapsed" />
+            <Border x:Name="MissBox" Background="{StaticResource WarnSoft}" CornerRadius="8" Padding="12,10"
+                    Visibility="Collapsed">
+                <TextBlock x:Name="MissText" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Warn}" />
+            </Border>
+
+            <TextBlock x:Name="NoteText" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,12,0,0"
+                       Text="本工具不代点 HR 里的任何按钮：那个界面是 Delphi 画的，没有无障碍树、也没有菜单，代点在别的机器上必失手。它只负责把窗口叫出来 + 事后对账，点「处理」这一步还是人来。" />
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                <Button Content="再叫一次窗口" Click="BringAgain_Click" Style="{StaticResource Ghost}" MinWidth="104" />
+                <Button Content="重新对账" Click="Reconcile_Click" MinWidth="92" Margin="8,0,0,0" />
+                <Button Content="知道了" Click="Close_Click" Style="{StaticResource Primary}" MinWidth="92"
+                        Margin="8,0,0,0" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

@@ -46,14 +46,14 @@
                     </StackPanel>
                     <TextBlock x:Name="NavTargetText" Text="目标：—" Foreground="#6D8099" FontSize="10.5"
                                TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="NavVersion" Text="v1.8.1" Foreground="#546880" FontSize="10.5" Margin="0,4,0,0" />
+                    <TextBlock x:Name="NavVersion" Text="v1.9.0" Foreground="#546880" FontSize="10.5" Margin="0,4,0,0" />
                 </StackPanel>
 
                 <StackPanel Margin="12,0,12,0">
                     <TextBlock Text="工作区" Foreground="#4E6280" FontSize="10.5" FontWeight="SemiBold"
                                Margin="14,0,0,8" />
 
-                    <Button x:Name="NavMaintain" Style="{StaticResource NavItemActive}" Click="NavMaintain_Click">
+                    <Button x:Name="NavMaintain" AutomationProperties.Name="数据维护" Style="{StaticResource NavItemActive}" Click="NavMaintain_Click">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -65,7 +65,7 @@
                         </Grid>
                     </Button>
 
-                    <Button x:Name="NavAttendance" Style="{StaticResource NavItem}" Click="NavAttendance_Click">
+                    <Button x:Name="NavAttendance" AutomationProperties.Name="考勤与采集" Style="{StaticResource NavItem}" Click="NavAttendance_Click">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -79,9 +79,22 @@
                         </Grid>
                     </Button>
 
+                    <Button x:Name="NavService" AutomationProperties.Name="服务与网页" Style="{StaticResource NavItem}" Click="NavService_Click">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="服务与网页" Foreground="#B8C6D8" />
+                            <Border x:Name="NavServiceBadge" Grid.Column="1" Background="#1E3A5F" CornerRadius="9"
+                                    Padding="7,1" Visibility="Collapsed">
+                                <TextBlock x:Name="NavServiceBadgeText" Text="关" FontSize="10" Foreground="#9EC1F0" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
                     <TextBlock Text="工具" Foreground="#4E6280" FontSize="10.5" FontWeight="SemiBold"
-                               Margin="14,18,0,8" />
-                    <Button Content="设置…" Style="{StaticResource NavSub}" Click="OpenSettings_Click" />
+                               Margin="14,18,0,8" />                    <Button Content="设置…" Style="{StaticResource NavSub}" Click="OpenSettings_Click" />
                     <Button Content="备份目录" Style="{StaticResource NavSub}" Click="OpenBackupDir_Click" />
                     <Button Content="运行日志" Style="{StaticResource NavSub}" Click="OpenLogDir_Click" />
                     <Button x:Name="UpgradeButton" Content="检查升级" Style="{StaticResource NavSub}"
@@ -249,9 +262,13 @@
 
             <!-- 页 2：考勤与采集 -->
             <views:AttendanceView x:Name="AttendancePane" Visibility="Collapsed" />
+
+            <!-- 页 3：服务与网页（MCP + 加班单） -->
+            <views:WebServiceView x:Name="ServicePane" Visibility="Collapsed" />
         </Grid>
     </Grid>
 </Window>
+
 
 
 

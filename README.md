@@ -71,6 +71,24 @@ Access 引擎下载：<https://www.microsoft.com/download/details.aspx?id=54920>
 - **打卡明细**：按日期查当天打卡（工号 / 卡号 / 姓名 / 部门 / 日期 / 打卡时刻 / 设备），最多 500 条，可**导出 CSV**（UTF-8 带 BOM，Excel 打开不乱码）。
 - 检测 / 采集记录存在 `logs\attendance-runs.json`，界面显示最近 20 条。
 
+### 3.3 采集完成弹窗 · 处理 · 服务与网页（1.9.0 新增）
+
+**采集完成弹窗**：采集一跑完就弹一个小窗，**逐台交代每台考勤机采到多少条**——今日条数、比上次多多少、最近一条打卡时间；底部一行是合计（今日各机合计 / 本次新增 / 近 7 天打卡正本）。想直接去 HR 入账就点「去 HR 处理」，弹窗关掉点「我知道了」即可。手动采集和定时采集都会弹，两个开关在 设置 →「接口与网页」。
+
+**处理**：页头「立即采集」右边那颗「处理 ↗」就是 HR 客户端里「打卡记录日常处理」的那个**处理**（生成日台账），不是本工具自己算的考勤汇总。HR 那个 Delphi 界面没有 UIA/菜单，程序化代点不可靠，所以做成两步：
+1. 点「处理」→ 程序把 HR 客户端的「打卡记录日常处理」窗口**叫到最前**（HR 没开就先 `oclient.exe` 启动它）；没那么快，最多等 40 秒。
+2. 你在 HR 里点「处理」生成台账，回来后程序**自动对账**：我们算出今天该出勤的人 vs HR 日台账 `timer_list` 已有的人，差多少人、具体哪几个工号还没进台账，一屏列清。
+
+**服务与网页**：一个端口两路，给智能体和网页用（默认 `18080`，被占用会自动往后顺延 +1…+9，页面上显示实际端口）。
+- `/mcp`：MCP 服务（JSON-RPC 2.0，协议版本 `2025-06-18`），豆包、Cherry Studio、Claude 这类客户端把地址贴进去就能用。共 9 个工具：
+  `attendance_devices`（逐台在线/今日/近 7 天/最后一条）、`attendance_stats`、`attendance_punches`、`attendance_summary`、`attendance_collect`（触发一次采集）、`hr_process_open`（叫 HR 窗口）、`hr_reconcile`（对账）、`overtime_list`、`overtime_stats`。
+  客户端 JSON 片段在页面上直接可复制。
+- `/ot`：**加班单网页填报**。各部门文员登录后填单（部门 / 申请人 / 日期 / 起止时间 / 时长自动算 / 事由 / 人员明细），提交 → 主管或管理员在「待审核」里通过或驳回 → 通过的可以导出 CSV。
+  - 账号三级：`clerk` 文员（只看自己、只填本部门）、`manager` 主管（看全部、能审核）、`admin` 管理员（再加开账号、停用账号）。不在网页注册，**由管理员在「账号」里开**。
+  - 没账号时自动种一个 `admin / admin123`，登录后请立刻改。
+  - 数据表：`dm_ot_user / dm_ot_form / dm_ot_item`（建在「数据库连接」里第一个 SQL Server 库上，不动 HR 自己的表）。
+- 权限与开关在 设置 →「接口与网页」：启用本机服务、端口、开放 MCP（可填令牌，填了就要求 `Authorization: Bearer`）、开放加班单网页、加班单库连接串（留空 = 用第一个 SQL Server 目标）。
+
 **设置窗口（点「设置…」打开）**
 
 - **数据库连接**：目标的新建/删除/切换、名称、类型、连接串、MDB 路径、**MDB 密码**、备份目录，以及「测试连接」。
@@ -88,6 +106,7 @@ Access 引擎下载：<https://www.microsoft.com/download/details.aspx?id=54920>
   192.168.50.93,生产一科,1,生产一科车间
   ```
 - **语句（高级）**：左边列出两个按钮下的条目（删除 · 清空 xxx / 替换 · 修改授权码），右边可查看和修改该条实际执行的 SQL。一般不用动；`{AUTH_CODE}` 会在运行时换成设置里的授权码。
+- **接口与网页**：启用本机服务（端口，被占用自动顺延）、开放 MCP（可选令牌）、开放加班单网页（库连接串留空即用第一个 SQL 目标）、采集完成弹窗的两个开关、HR 客户端四项（启动器路径 / 进程名 / 窗口标题 / 窗体类名，一般不用改）。
 - 点「保存」才写回 `config.json`，点「取消」整份丢弃。
 
 
@@ -252,13 +271,21 @@ dotnet publish DataMaintainer.csproj -c Release -r win-x64 --self-contained true
 ```
 DataMaintainer/
 ├─ MainWindow.xaml(.cs)        左侧菜单 + 右侧内容，定时调度、升级入口
-├─ SettingsWindow.xaml(.cs)    设置：连接 / 备份定时 / 授权码与升级 / 考勤与采集 / 语句
-├─ Views/AttendanceView.xaml(.cs)  考勤与采集页：探活、打卡明细、采集记录
-├─ Models/Settings.cs          配置模型（AppConfig / TargetConfig / MaintenanceTask / UpdateSettings / AttendanceSettings / AttDevice）
+├─ SettingsWindow.xaml(.cs)    设置：连接 / 备份定时 / 授权码与升级 / 考勤与采集 / 接口与网页 / 语句
+├─ Views/AttendanceView.xaml(.cs)  考勤与采集页：探活、打卡明细、考勤汇总、采集记录、处理
+├─ Views/CollectDoneWindow.xaml(.cs)   采集完成弹窗（逐台条数）
+├─ Views/HrProcessWindow.xaml(.cs)     处理：HR 台账对账
+├─ Views/WebServiceView.xaml(.cs)      服务与网页页：MCP 地址、工具清单、加班单入口
+├─ Web/ot.html                 加班单网页（单文件 SPA，内嵌进程序）
+├─ Models/Settings.cs          配置模型（AppConfig / TargetConfig / MaintenanceTask / UpdateSettings / AttendanceSettings / WebSettings / AttDevice）
 ├─ Models/SqlTemplate.cs       日期占位符替换
 └─ Services/
    ├─ ConfigService.cs         config.json 读写
-   ├─ AttendanceService.cs     考勤机探活、打卡统计与明细、采集记录
+   ├─ AttendanceService.cs     考勤机探活、打卡统计与明细、采集记录、逐台条数
+   ├─ HrBridgeService.cs       把 HR「打卡记录日常处理」叫到最前、跟 timer_list 对账
+   ├─ WebHostService.cs        Kestrel：/mcp（JSON-RPC）、/ot（加班单网页 + API）
+   ├─ McpTools.cs              MCP 工具清单（9 个）与描述
+   ├─ OvertimeService.cs       加班单账号 / 单据 / 明细 / 审核 / CSV
    ├─ BackupService.cs         整库备份 / mdb 快照 / 保留份数清理
    ├─ DatabaseService.cs       连接、预览统计、事务执行
    ├─ RunnerService.cs         备份→清理→执行 的编排
@@ -267,6 +294,15 @@ DataMaintainer/
 ```
 
 ## 11. 版本变更
+
+**1.9.0（2026-12-16）**
+- 新增**采集完成弹窗**：采集跑完弹窗，逐台列「今日条数 / 本次新增 / 最近一条」，底部给合计；手动与定时可分别开关（`attendance.showCollectPopup / popupOnScheduledToo`，默认都开）。弹窗里可一键「去 HR 处理」。
+- 「立即采集」右边新增**处理**按钮：语义就是 HR 客户端里的「打卡记录日常处理」（生成日台账），不是本工具自己算的考勤汇总。点它会先把 HR 那个窗口叫到最前（没开就启动 `oclient.exe`），你点完 HR 的「处理」后程序**自动对账**（我们算的人 vs `timer_list` 已入账的人，列出未进台账的工号）。
+- 新增**服务与网页**页 + `/mcp` **MCP 服务**（JSON-RPC 2.0，协议 `2025-06-18`，9 个工具），豆包 / Cherry Studio / Claude 这类客户端粘贴地址即用；页面上给出现成 JSON 配置和一键复制。
+- 新增 `/ot` **加班单网页填报**：各部门文员登录填单（部门 / 申请人 / 日期 / 起止 / 时长 / 事由 / 人员明细），主管审核通过或驳回，已通过的导出 CSV；账号分 clerk / manager / admin 三级，由管理员开号；表 `dm_ot_user / dm_ot_form / dm_ot_item` 建在 SQL 库上，不动 HR 的表。
+- 单端口两路（`/mcp` + `/ot`），端口被占用（含系统保留）自动顺延 +1…+9 并在界面显示实际端口；MCP 可选 `Bearer` 令牌。
+- 设置新增「接口与网页」分类：服务开关、端口、MCP 令牌、加班单网页开关、采集弹窗开关、HR 客户端四项。
+- 界面延续 1.7 的样式体系，新增的弹窗 / 对账窗 / 服务页全部走同一套色板与控件样式。
 
 **1.8.1（2026-12-16）**
 - 新增**采集完成后自动处理打卡数据**：不管手动点「立即采集」还是后台定时采集，跑完立刻按「人 × 日」折一遍考勤（首次/末次打卡、工时、迟到早退、缺卡），并把页面自动切到「考勤汇总」直接看结果，不用再手动刷新。

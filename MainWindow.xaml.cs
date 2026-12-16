@@ -32,6 +32,9 @@ public partial class MainWindow : Window
 
     private readonly string _logDirectory;
 
+    /// <summary>对外服务：一个端口两条路（/mcp 给智能体，/ot 给文员填加班单）。</summary>
+    private readonly WebHostService _web = new();
+
     public MainWindow()
     {
         InitializeComponent();
@@ -66,6 +69,9 @@ public partial class MainWindow : Window
         NavVersion.Text = $"v{UpdateService.VersionText}";
         AttendancePane.Attach(_config, _log);
         AttendancePane.ScheduleChanged += UpdateAttendanceScheduleHint;
+        ServicePane.Attach(_config, _log, _web);
+        ServicePane.SettingsRequested += () => OpenSettings_Click(this, new RoutedEventArgs());
+        UpdateServiceBadge();
         RefreshTargetCombo(0);
         _tick.Tick += Tick_Tick;
         _tick.Start();
@@ -75,11 +81,23 @@ public partial class MainWindow : Window
         // 定时采集开着就先跑一次，不用等第一个整分钟
         if (_config.Attendance.AutoRefresh)
             Dispatcher.BeginInvoke(new Action(async () => await RunScheduledCollectAsync()), DispatcherPriority.ApplicationIdle);
+        _web.CollectAsync = McpCollectAsync;
+
         Closing += (_, _) =>
         {
             _tick.Stop();
             _attTimer.Stop();
+            _ = _web.StopAsync();
         };
+
+        // 对外服务（MCP + 加班单网页）：设置里开着就自启
+        if (_config.Web.Enabled)
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                await _web.StartAsync(_config, _log, _config.Web.Port);
+                UpdateServiceBadge();
+                await ServicePane.RefreshAsync();
+            }), DispatcherPriority.ApplicationIdle);
 
         _log.Write($"程序启动，配置文件：{ConfigService.ConfigPath}");
         foreach (var target in _config.Targets)
@@ -218,11 +236,55 @@ public partial class MainWindow : Window
         _log.Write("设置已保存。" + Environment.NewLine + $"  → {ConfigService.ConfigPath}");
         RefreshTargetCombo(0);
         AttendancePane.Attach(_config, _log);
+        ServicePane.Attach(_config, _log, _web);
         _lastProbeAt = null;
         _lastCollectAt = null;
         UpdateAttendanceScheduleHint();
+        RestartWebIfNeeded();
         SetStatus("设置已保存");
         SetBusy(_busy, null);
+    }
+
+    /// <summary>设置改完：端口/开关变了就把服务按新参数重起一遍。</summary>
+    private void RestartWebIfNeeded()
+    {
+        Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            await _web.StopAsync();
+            if (_config.Web.Enabled) await _web.StartAsync(_config, _log, _config.Web.Port);
+            UpdateServiceBadge();
+            await ServicePane.RefreshAsync();
+        }), DispatcherPriority.Background);
+    }
+
+    private void UpdateServiceBadge()
+    {
+        var on = _web.Running;
+        NavServiceBadge.Visibility = Visibility.Visible;
+        NavServiceBadge.Background = new SolidColorBrush(on
+            ? Color.FromRgb(0x14, 0x3A, 0x2E)
+            : Color.FromRgb(0x1E, 0x2A, 0x3C));
+        NavServiceBadgeText.Foreground = new SolidColorBrush(on
+            ? Color.FromRgb(0x74, 0xD6, 0xAE)
+            : Color.FromRgb(0x7C, 0x8F, 0xA8));
+        NavServiceBadgeText.Text = on ? "开" : "关";
+    }
+
+    /// <summary>MCP 那边调 attendance_collect 时走这里：跟手动采集同一套逻辑。</summary>
+    private async Task<string> McpCollectAsync()
+    {
+        var outcome = await AttendanceService.CollectOnceAsync(_config, "采集(MCP)", CancellationToken.None);
+        var online = outcome.Probes.Count(x => x.Online);
+        UpdateAttendanceBadge(online, outcome.Probes.Count);
+        AttendancePane.OnExternalRun("采集", outcome.Run.Message);
+        _log.Write("[服务] MCP 触发采集：" + outcome.Run.Message);
+
+        var lines = outcome.Devices.Select(d =>
+            d.Online
+                ? $"  · {d.Name}：今日 {d.Today:N0} 条（本次新增 {d.Delta:N0}），最近 {d.LastText}"
+                : $"  · {d.Name}：离线（{d.Error}）");
+        return $"采集完成：{online}/{outcome.Probes.Count} 台在线，今日打卡正本 {outcome.Today:N0} 条，" +
+               $"近 7 天 {outcome.Week:N0} 条。\n" + string.Join("\n", lines);
     }
 
     // ---------- 执行 ----------
@@ -488,32 +550,41 @@ public partial class MainWindow : Window
 
     // ---------- 左侧菜单 ----------
 
-    private bool _attendanceActive;
+    private string _page = "maintain";
 
-    private void NavMaintain_Click(object sender, RoutedEventArgs e)
-    {
-        if (!_attendanceActive) return;
-        _attendanceActive = false;
-
-        AttendancePane.Visibility = Visibility.Collapsed;
-        MaintenancePane.Visibility = Visibility.Visible;
-        NavMaintain.Style = (Style)FindResource("NavItemActive");
-        NavAttendance.Style = (Style)FindResource("NavItem");
-        FadeIn(MaintenancePane);
-    }
+    private void NavMaintain_Click(object sender, RoutedEventArgs e) => SwitchTo("maintain");
 
     private async void NavAttendance_Click(object sender, RoutedEventArgs e)
     {
-        if (_attendanceActive) return;
-        _attendanceActive = true;
-
-        MaintenancePane.Visibility = Visibility.Collapsed;
-        AttendancePane.Visibility = Visibility.Visible;
-        NavAttendance.Style = (Style)FindResource("NavItemActive");
-        NavMaintain.Style = (Style)FindResource("NavItem");
-        FadeIn(AttendancePane);
-
+        if (!SwitchTo("attendance")) return;
         await AttendancePane.ActivateAsync();
+    }
+
+    private async void NavService_Click(object sender, RoutedEventArgs e)
+    {
+        if (!SwitchTo("service")) return;
+        await ServicePane.RefreshAsync();
+    }
+
+    /// <summary>三页互斥切换；返回 true 表示真的换了页（需要拉数据的才去拉）。</summary>
+    private bool SwitchTo(string page)
+    {
+        if (_page == page) return false;
+        _page = page;
+
+        MaintenancePane.Visibility = page == "maintain" ? Visibility.Visible : Visibility.Collapsed;
+        AttendancePane.Visibility = page == "attendance" ? Visibility.Visible : Visibility.Collapsed;
+        ServicePane.Visibility = page == "service" ? Visibility.Visible : Visibility.Collapsed;
+
+        NavMaintain.Style = (Style)FindResource(page == "maintain" ? "NavItemActive" : "NavItem");
+        NavAttendance.Style = (Style)FindResource(page == "attendance" ? "NavItemActive" : "NavItem");
+        NavService.Style = (Style)FindResource(page == "service" ? "NavItemActive" : "NavItem");
+
+        var target = page == "attendance" ? (UIElement)AttendancePane
+            : page == "service" ? ServicePane
+            : MaintenancePane;
+        FadeIn(target);
+        return true;
     }
 
     /// <summary>切页时 160ms 淡入，不打断操作。</summary>
@@ -606,6 +677,10 @@ public partial class MainWindow : Window
             UpdateAttendanceBadge(online, outcome.Probes.Count);
             AttendancePane.OnExternalRun("采集", outcome.Run.Message);
             _log.Write("[考勤] 定时采集：" + outcome.Run.Message);
+
+            // 定时也弹一次逐台条数（可在「设置 → 考勤与采集」关掉）
+            if (_config.Attendance.ShowCollectPopup && _config.Attendance.PopupOnScheduledToo)
+                AttendancePane.ShowCollectResult(outcome, scheduled: true);
         }
         catch (Exception ex)
         {

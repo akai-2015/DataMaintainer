@@ -108,6 +108,8 @@
                                  Content="授权码与升级" Tag="auth" Checked="Nav_Checked" />
                     <RadioButton x:Name="NavAttendance" GroupName="SetNav" Style="{StaticResource SetNav}"
                                  Content="考勤与采集" Tag="attendance" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavWeb" GroupName="SetNav" Style="{StaticResource SetNav}"
+                                 Content="接口与网页" Tag="web" Checked="Nav_Checked" />
 
                     <Border Height="1" Background="{StaticResource Divider}" Margin="6,10,6,10" />
 
@@ -342,6 +344,97 @@
                                          VerticalScrollBarVisibility="Auto"
                                          FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
                                          VerticalContentAlignment="Top" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- 接口与网页 -->
+                <ScrollViewer x:Name="PaneWeb" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <StackPanel Margin="0,0,6,0">
+                        <TextBlock Text="接口与网页" Style="{StaticResource H2}" />
+                        <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,14"
+                                   Text="本机起一个 HTTP 服务：/mcp 给豆包等智能体调工具，/ot 给各部门文员填加班单。只在本机/局域网可用。" />
+
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
+                            <StackPanel>
+                                <CheckBox x:Name="WebEnabledCheck" VerticalAlignment="Center"
+                                          Content="启用本机服务（MCP + 加班单网页）" />
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,12"
+                                           Text="关掉后两个入口都访问不了；改端口或开关后，存完设置会自动重启服务。" />
+
+                                <WrapPanel>
+                                    <TextBlock Text="端口" Style="{StaticResource RowLabel}" />
+                                    <TextBox x:Name="WebPortBox" Width="80" TextAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBlock Text="（建议 18080，被占用就换一个）" Style="{StaticResource FieldLabel}" />
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0"
+                                           Text="端口被别的程序占了会自动往后顺延（最多 +9），实际在用哪个端口看「服务与网页」页左上角。" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
+                            <StackPanel>
+                                <CheckBox x:Name="McpCheck" Content="开放 MCP（给豆包和其他智能体调用考勤工具）" />
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,10"
+                                           Text="地址形如 http://本机IP:端口/mcp；工具见「服务与网页」页里的清单。" />
+
+                                <TextBlock Text="访问令牌（留空 = 局域网内不校验）" Style="{StaticResource FieldLabel}"
+                                           Margin="0,0,0,5" />
+                                <TextBox x:Name="McpTokenBox" FontFamily="Consolas, Microsoft YaHei UI"
+                                         ToolTip="填了就要求客户端带 Authorization: Bearer 这个值" />
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,0"
+                                           Text="填了令牌，客户端要在请求头带 Authorization: Bearer 令牌；「服务与网页」页会自动生成带令牌的配置。" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
+                            <StackPanel>
+                                <CheckBox x:Name="OtCheck" Content="开放加班单网页（各部门文员填报 + 主管审核）" />
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,10"
+                                           Text="首次启动会自动建 dm_ot_user / dm_ot_form / dm_ot_item 三张表，并种一个管理员 admin / admin123。" />
+
+                                <TextBlock Text="加班单用哪个库（留空 = 用考勤那个 SQL Server）"
+                                           Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
+                                <TextBox x:Name="OtConnBox" FontFamily="Consolas, Microsoft YaHei UI"
+                                         TextWrapping="Wrap"
+                                         ToolTip="一般留空即可；想单独放一个库再填这里" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
+                            <StackPanel>
+                                <CheckBox x:Name="ShowPopupCheck" Content="采集成功后弹窗，逐台显示每台考勤机采了多少条" />
+                                <CheckBox x:Name="PopupScheduledCheck" Content="定时采集也弹（不想被定时弹窗打扰就取消勾选）"
+                                          Margin="0,8,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Padding="16,14">
+                            <StackPanel>
+                                <TextBlock Text="HR 客户端（「处理」按钮用）" Style="{StaticResource FieldLabel}" />
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,8" TextWrapping="Wrap"
+                                           Text="「处理」只把 HR 的「打卡记录日常处理」窗口叫到最前，不代点里面的按钮。下面四项一般不用改。" />
+
+                                <TextBlock Text="启动器路径" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" x:Name="HrLauncherBox" />
+                                    <Button Grid.Column="1" Content="浏览…" Margin="8,0,0,0" Click="BrowseHr_Click" />
+                                </Grid>
+
+                                <WrapPanel Margin="0,0,0,10">
+                                    <TextBlock Text="进程名" Style="{StaticResource RowLabel}" />
+                                    <TextBox x:Name="HrProcBox" Width="110" Margin="0,0,20,0" />
+                                    <TextBlock Text="窗口标题" Style="{StaticResource RowLabel}" />
+                                    <TextBox x:Name="HrTitleBox" Width="180" />
+                                </WrapPanel>
+
+                                <TextBlock Text="窗体类名" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
+                                <TextBox x:Name="HrClassBox" FontFamily="Consolas, Microsoft YaHei UI" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

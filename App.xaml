@@ -63,6 +63,15 @@
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="Foreground" Value="{StaticResource TextSoft}" />
         </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style x:Key="RowLabel" TargetType="TextBlock" BasedOn="{StaticResource FieldLabel}">
+            <Setter Property="Width" Value="92" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
 
         <!-- ========== 卡片 ========== -->
         <Style x:Key="Card" TargetType="Border">
@@ -159,6 +168,14 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="Foreground" Value="{StaticResource TextSoft}" />
+        </Style>
+
+        <!-- 淡色强调按钮：用于「处理」这类"叫外部窗口"的次级主操作，比 Primary 轻、比普通按钮显眼 -->
+        <Style x:Key="SoftAccent" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{StaticResource AccentSoft}" />
+            <Setter Property="Foreground" Value="{StaticResource Accent}" />
+            <Setter Property="BorderBrush" Value="#C7DBFF" />
+            <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
 
         <!-- 左侧导航：文字 + 左侧光条 -->

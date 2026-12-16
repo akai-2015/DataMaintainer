@@ -161,6 +161,182 @@ public static class AttendanceService
         return list;
     }
 
+    // ---------- 每台考勤机采到多少条 ----------
+
+    /// <summary>一台机器在一次采集里的战果：今天多少条、比上次多了多少。</summary>
+    public sealed class DeviceCountRow
+    {
+        public string SourceId { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string Ip { get; init; } = "";
+        public string Location { get; init; } = "";
+        public bool Online { get; init; }
+        public long Ms { get; init; }
+        public string Error { get; init; } = "";
+        /// <summary>今天这台机器在库里的打卡条数。</summary>
+        public int Today { get; set; }
+        /// <summary>近 7 天条数。</summary>
+        public int Week { get; set; }
+        /// <summary>这台机器今天最后一条打卡 HH:mm:ss。</summary>
+        public string LastTime { get; set; } = "";
+        /// <summary>相对上次采集新增多少条。</summary>
+        public int Delta { get; set; }
+
+        public string LastText => string.IsNullOrWhiteSpace(LastTime) ? "今天还没人打" : LastTime;
+        public string DeltaText => Delta > 0 ? $"+{Delta}" : (Delta == 0 ? "0" : Delta.ToString());
+        public bool HasData => Today > 0;
+    }
+
+    private static readonly string SnapshotPath =
+        Path.Combine(ConfigService.BaseDirectory, "logs", "attendance-device-snapshot.json");
+
+    private sealed class Snapshot
+    {
+        public string Day { get; set; } = "";
+        public Dictionary<string, int> Counts { get; set; } = new();
+    }
+
+    /// <summary>按 source_id 统计今天 / 近 7 天的打卡条数（只读）。</summary>
+    public static async Task<Dictionary<string, (int Today, int Week, string LastTime)>> CountsBySourceAsync(
+        string connectionString, CancellationToken ct)
+    {
+        const string sql = """
+            select isnull(source_id,'') sid,
+                   sum(case when mark_date = @today then 1 else 0 end) today_cnt,
+                   count(*) week_cnt,
+                   max(case when mark_date = @today then mark_time end) last_t
+              from timer_original_rec
+             where mark_date >= @from7
+             group by source_id
+            """;
+
+        var today = DateTime.Today.ToString("yyyyMMdd");
+        var from7 = DateTime.Today.AddDays(-7).ToString("yyyyMMdd");
+        var map = new Dictionary<string, (int, int, string)>();
+
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+        cmd.Parameters.AddWithValue("@today", today);
+        cmd.Parameters.AddWithValue("@from7", from7);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            var sid = r.IsDBNull(0) ? "" : r.GetString(0).Trim();
+            var tc = r.IsDBNull(1) ? 0 : Convert.ToInt32(r.GetValue(1));
+            var wc = r.IsDBNull(2) ? 0 : Convert.ToInt32(r.GetValue(2));
+            var lastRaw = r.IsDBNull(3) ? "" : r.GetString(3).Trim();
+            var last = lastRaw.Length >= 6 ? $"{lastRaw[..2]}:{lastRaw.Substring(2, 2)}:{lastRaw.Substring(4, 2)}" : lastRaw;
+            map[sid] = (tc, wc, last);
+        }
+        return map;
+    }
+
+    private static Snapshot LoadSnapshot()
+    {
+        try
+        {
+            if (!File.Exists(SnapshotPath)) return new Snapshot();
+            return JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(SnapshotPath, Encoding.UTF8)) ?? new Snapshot();
+        }
+        catch
+        {
+            return new Snapshot();
+        }
+    }
+
+    private static void SaveSnapshot(Snapshot snapshot)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(SnapshotPath)!);
+            File.WriteAllText(SnapshotPath, JsonSerializer.Serialize(snapshot), new UTF8Encoding(false));
+        }
+        catch
+        {
+            // 快照只是用来算增量，写不进去不影响采集
+        }
+    }
+
+    /// <summary>
+    /// 把设备探活结果和打卡条数拼成一张表：每台机今天采到多少、比上次多多少。
+    /// 第一次采（或跨天）时增量按今天全量算。
+    /// </summary>
+    public static async Task<List<DeviceCountRow>> DeviceCountsAsync(
+        AppConfig config, List<ProbeRow> probes, string connectionString, CancellationToken ct)
+    {
+        var counts = string.IsNullOrWhiteSpace(connectionString)
+            ? new Dictionary<string, (int, int, string)>()
+            : await CountsBySourceAsync(connectionString, ct);
+
+        var today = DateTime.Today.ToString("yyyyMMdd");
+        var snap = LoadSnapshot();
+        var sameDay = snap.Day == today;
+
+        var list = new List<DeviceCountRow>();
+        foreach (var p in probes)
+        {
+            counts.TryGetValue(p.SourceId, out var c);
+            var prev = sameDay && snap.Counts.TryGetValue(p.SourceId, out var v) ? v : 0;
+            list.Add(new DeviceCountRow
+            {
+                SourceId = p.SourceId,
+                Name = p.Name,
+                Ip = p.Ip,
+                Location = p.Location,
+                Online = p.Online,
+                Ms = p.Ms,
+                Error = p.Error,
+                Today = c.Item1,
+                Week = c.Item2,
+                LastTime = c.Item3 ?? "",
+                Delta = Math.Max(0, c.Item1 - prev)
+            });
+        }
+
+        // 库里出现、但设备清单里没配的源，也列出来，免得漏看
+        foreach (var kv in counts.Where(kv => list.All(x => x.SourceId != kv.Key) && kv.Value.Item1 > 0))
+        {
+            list.Add(new DeviceCountRow
+            {
+                SourceId = kv.Key,
+                Name = string.IsNullOrWhiteSpace(kv.Key) ? "未标来源" : $"设备 {kv.Key}",
+                Ip = "—",
+                Location = "设备清单里没有这个源",
+                Online = true,
+                Today = kv.Value.Item1,
+                Week = kv.Value.Item2,
+                LastTime = kv.Value.Item3 ?? "",
+                Delta = sameDay && snap.Counts.TryGetValue(kv.Key, out var pv) ? Math.Max(0, kv.Value.Item1 - pv) : kv.Value.Item1
+            });
+        }
+
+        // 记录本次快照，下次算增量用
+        var next = new Snapshot { Day = today, Counts = new Dictionary<string, int>() };
+        foreach (var row in list) next.Counts[row.SourceId] = row.Today;
+        SaveSnapshot(next);
+
+        return list;
+    }
+
+    /// <summary>HR 的日台帐（timer_list）当天处理出多少行，用来和工具这边对账。</summary>
+    public static async Task<(int Rows, string LastProcess)> LedgerAsync(
+        string connectionString, string yyyymmdd, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand(
+            "select (select count(*) from timer_list where class_date = @d), " +
+            "       (select max(create_date + create_time) from timer_rec_process_log where beg_date <= @d)", conn)
+        { CommandTimeout = 60 };
+        cmd.Parameters.AddWithValue("@d", yyyymmdd);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        if (!await r.ReadAsync(ct)) return (0, "");
+        var rows = Convert.ToInt32(r.GetValue(0));
+        var last = r.IsDBNull(1) ? "" : Convert.ToString(r.GetValue(1)) ?? "";
+        return (rows, last);
+    }
+
     // ---------- 考勤处理：按人按日汇总 ----------
 
     /// <summary>一个人的一天的考勤处理结果（入账前直接看这行）。</summary>
@@ -357,6 +533,8 @@ public static class AttendanceService
     public sealed class CollectOutcome
     {
         public List<ProbeRow> Probes { get; init; } = new();
+        /// <summary>逐台：今天采到多少条、比上次多多少（用于采集成功弹窗）。</summary>
+        public List<DeviceCountRow> Devices { get; init; } = new();
         public int Week { get; init; }
         public int Today { get; init; }
         public string LastDate { get; init; } = "";
@@ -444,9 +622,33 @@ public static class AttendanceService
         };
         AppendRun(run);
 
+        List<DeviceCountRow> devices;
+        try
+        {
+            devices = await DeviceCountsAsync(config, probes, cs, ct);
+            var added = devices.Sum(d => d.Delta);
+            var todaySum = devices.Sum(d => d.Today);
+            run = new RunRow
+            {
+                At = run.At,
+                Kind = kind,
+                Total = probes.Count,
+                Online = online,
+                Rows = todaySum,
+                Ok = online > 0,
+                Message = $"在线 {online}/{probes.Count}；今日各机合计 {todaySum:N0} 条（本次新增 {added:N0}）；近 7 天 {week:N0} 条"
+            };
+            AppendRun(run);
+        }
+        catch
+        {
+            devices = new List<DeviceCountRow>();
+        }
+
         return new CollectOutcome
         {
             Probes = probes,
+            Devices = devices,
             Week = week,
             Today = today,
             LastDate = last,

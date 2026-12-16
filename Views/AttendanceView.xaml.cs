@@ -277,9 +277,11 @@ public partial class AttendanceView : UserControl
         if (_config is null || _busy) return;
         _busy = true;
         SetBusyUi("正在采集…");
+        AttendanceService.CollectOutcome? done = null;
         try
         {
             var outcome = await AttendanceService.CollectOnceAsync(_config, "采集", CancellationToken.None);
+            done = outcome;
             ApplyProbes(outcome.Probes);
             if (outcome.Probes.Count > 0)
             {
@@ -322,6 +324,60 @@ public partial class AttendanceView : UserControl
             _busy = false;
             SetBusyUi(null);
         }
+
+        // 弹窗放在跑完之后：逐台交代每台采了多少条
+        if (done is not null && _config.Attendance.ShowCollectPopup)
+            ShowCollectResult(done, scheduled: false);
+    }
+
+    /// <summary>采集完成后弹「逐台条数」小窗；用户点「去 HR 处理」就直接把 HR 那个窗口叫出来。</summary>
+    public void ShowCollectResult(AttendanceService.CollectOutcome outcome, bool scheduled)
+    {
+        if (_config is null) return;
+        if (scheduled && !_config.Attendance.PopupOnScheduledToo) return;
+
+        var win = new CollectDoneWindow(outcome, scheduled);
+        var owner = Window.GetWindow(this);
+        if (owner is { IsLoaded: true }) win.Owner = owner;
+        try
+        {
+            if (win.ShowDialog() == true && win.WantHrProcess) _ = ProcessAsync();
+        }
+        catch (Exception ex)
+        {
+            _log?.Write("[考勤] 弹窗异常：" + ex.Message);
+        }
+    }
+
+    // ---------- 处理（对应 HR「打卡记录日常处理」） ----------
+
+    private async void Process_Click(object sender, RoutedEventArgs e) => await ProcessAsync();
+
+    /// <summary>
+    /// 「处理」= HR 客户端里的「打卡记录日常处理」：本工具只把那个窗口叫到最前（不代点任何按钮，
+    /// 那个 Delphi 界面没有 UIA/菜单，代点不可靠），然后拿我们算的人跟 HR 日台帐对账。
+    /// </summary>
+    public async Task ProcessAsync()
+    {
+        if (_config is null) return;
+
+        var r = HrBridgeService.BringUpProcessWindow(_config);
+        PushStatus(r.Message);
+        _log?.Write("[处理] " + r.Message.Replace("\n", " "));
+
+        if (!r.Ok)
+        {
+            MessageBox.Show(r.Message, "处理", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var rec = await HrBridgeService.ReconcileAsync(_config, DateTime.Today.ToString("yyyyMMdd"),
+            CancellationToken.None);
+        var win = new HrProcessWindow(_config, rec);
+        var owner = Window.GetWindow(this);
+        if (owner is { IsLoaded: true }) win.Owner = owner;
+        win.ShowDialog();
+        PushStatus("对账：" + rec.Summary);
     }
 
     // ---------- 打卡明细 ----------

@@ -65,8 +65,19 @@
                           Click="AutoCheck_Click"
                           ToolTip="开启后由主程序全局定时执行（切到别的页面也照常跑），间隔在「设置 → 考勤与采集」里调" />
                 <Button Content="立即检测" Click="Probe_Click" MinWidth="92" />
-                <Button Content="立即采集" Click="Collect_Click" MinWidth="92" Margin="0"
+                <Button Content="立即采集" Click="Collect_Click" MinWidth="92" Margin="0,0,8,0"
                         Style="{StaticResource Primary}" />
+
+                <!-- 处理：对应 HR 客户端「打卡记录日常处理」——把那个窗口叫到最前，这里做对账 -->
+                <Button x:Name="ProcessButton" Click="Process_Click" MinWidth="92" Margin="0"
+                        Style="{StaticResource SoftAccent}"
+                        AutomationProperties.Name="处理"
+                        ToolTip="把 HR 客户端的「打卡记录日常处理」摆到最前面，你点「处理」生成日台帐；回来后本工具帮你对账（我们算的人 vs HR 台账）">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="处理" />
+                        <TextBlock Text="↗" Margin="5,0,0,0" FontSize="11" Opacity="0.75" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
             </StackPanel>
         </Grid>
 

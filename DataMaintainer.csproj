@@ -11,7 +11,7 @@
     <RootNamespace>DataMaintainer</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\logo.ico</ApplicationIcon>
-    <Version>1.8.1</Version>
+    <Version>1.9.0</Version>
     <Product>数据维护助手</Product>
     <AssemblyTitle>数据维护助手</AssemblyTitle>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
@@ -27,7 +27,14 @@
     <Resource Include="Assets\logo.ico" />
   </ItemGroup>
 
+  <!-- 内置对外服务：MCP（给豆包等智能体）+ 加班单网页 -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <EmbeddedResource Include="Web\*.html" />
+  </ItemGroup>
+
 </Project>
+
 
 
 
