@@ -24,6 +24,17 @@ WPF + .NET 10 的桌面小工具：按预设 SQL 定时修改 / 删除 SQL Serve
 
 Access 引擎下载：<https://www.microsoft.com/download/details.aspx?id=54920>（选 `accessdatabaseengine_X64.exe`）。
 
+## 2.1 第一次使用（安装包里的配置是空白的）
+
+发布包里的 `config.json` 是**空白模板**：目标名、5 张表的清空语句、替换授权码的语句、保留 5 份、定时间隔都已预设，但**连接信息一个都没填**。第一次打开按下面三步走：
+
+1. 点「设置…」→ 选中目标 → 类型选 `SqlServer`，在「连接串」里填自己的，例如
+   `Server=服务器IP;Database=库名;User Id=账号;Password=密码;TrustServerCertificate=True;Encrypt=False`
+2. 切到 Access 目标 → 点「浏览…」选 `.mdb`/`.accdb` 文件；数据库设了密码就在「密码」填；「备份到」留空即用程序目录下的 `Backups\目标名`。
+3. 点「测试连接」通过后点「保存」，回主界面点「删除」「替换」即可。
+
+> SQL Server 目标若要备份，`备份到` 必须填**服务器端**可写路径（如 `D:\DataMaintainerBackup\库名`），本机路径服务器写不了。
+
 ## 3. 界面用法
 
 主界面只留两个动作按钮，其余全部收在「设置…」里。
@@ -185,11 +196,11 @@ dotnet run --project DataMaintainer.csproj
 dotnet publish DataMaintainer.csproj -c Release -r win-x64 --self-contained true -o publish
 ```
 
-发布目录里的 `DataMaintainer.exe` 双击即用，`config.json` 首次运行自动生成示例。
+发布目录里的 `DataMaintainer.exe` 双击即用，`config.json` 是空白模板，第一次按上面 2.1 节填一遍即可。
 
 ## 9. 上传 GitHub 与发布新版本
 
-仓库已建好：<https://github.com/akai-2015/DataMaintainer>。二进制文件（Assets 图标）和 60MB 的包没法用命令行代传，用下面两个脚本一趟搞定。Token 在 GitHub → Settings → Developer settings → Personal access tokens 生成，勾 `repo` 权限即可。
+仓库已建好并已设为 **Public**：<https://github.com/akai-2015/DataMaintainer>，当前已发布 `v1.4.0`（含 win-x64 / win-x86 两个 zip 附件）。二进制文件（Assets 图标）和 60MB 的包没法用命令行代传，用下面两个脚本一趟搞定。Token 在 GitHub → Settings → Developer settings → Personal access tokens 生成，勾 `repo` 权限即可。
 
 ```powershell
 # ① 首次把本地源码推到 GitHub（含 Assets）
