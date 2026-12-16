@@ -55,10 +55,16 @@ public partial class MainWindow : Window
             _config.Targets.Add(new TargetConfig { Name = "新目标" });
 
         Title = $"数据维护助手 · SQL Server / Access  v{UpdateService.VersionText}";
+        NavVersion.Text = $"v{UpdateService.VersionText}";
+        AttendancePane.Attach(_config, _log);
         RefreshTargetCombo(0);
         _tick.Tick += Tick_Tick;
         _tick.Start();
-        Closing += (_, _) => _tick.Stop();
+        Closing += (_, _) =>
+        {
+            _tick.Stop();
+            AttendancePane.Deactivate();
+        };
 
         _log.Write($"程序启动，配置文件：{ConfigService.ConfigPath}");
         foreach (var target in _config.Targets)
@@ -118,6 +124,11 @@ public partial class MainWindow : Window
     private void LoadCurrent()
     {
         UpdateActionHint();
+        var attendance = _config.Attendance;
+        NavTargetText.Text = attendance.Devices.Count > 0
+            ? $"目标：{_current?.Name ?? "—"} · 设备 {attendance.Devices.Count} 台"
+            : $"目标：{_current?.Name ?? "—"}";
+        NavTargetText.ToolTip = NavTargetText.Text;
     }
 
     /// <summary>按钮下面那两行说明，随目标自动换。</summary>
@@ -451,6 +462,35 @@ public partial class MainWindow : Window
 
     private static string Trim(string text, int max) =>
         text.Length <= max ? text : text[..max] + "…";
+
+    // ---------- 左侧菜单 ----------
+
+    private bool _attendanceActive;
+
+    private void NavMaintain_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_attendanceActive) return;
+        _attendanceActive = false;
+
+        AttendancePane.Deactivate();
+        AttendancePane.Visibility = Visibility.Collapsed;
+        MaintenancePane.Visibility = Visibility.Visible;
+        NavMaintain.Style = (Style)FindResource("NavButtonActive");
+        NavAttendance.Style = (Style)FindResource("NavButton");
+    }
+
+    private async void NavAttendance_Click(object sender, RoutedEventArgs e)
+    {
+        if (_attendanceActive) return;
+        _attendanceActive = true;
+
+        MaintenancePane.Visibility = Visibility.Collapsed;
+        AttendancePane.Visibility = Visibility.Visible;
+        NavAttendance.Style = (Style)FindResource("NavButtonActive");
+        NavMaintain.Style = (Style)FindResource("NavButton");
+
+        await AttendancePane.ActivateAsync();
+    }
 
     // ---------- 杂项 ----------
 
