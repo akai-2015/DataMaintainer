@@ -46,7 +46,7 @@
                     </StackPanel>
                     <TextBlock x:Name="NavTargetText" Text="目标：—" Foreground="#6D8099" FontSize="10.5"
                                TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="NavVersion" Text="v1.7.0" Foreground="#546880" FontSize="10.5" Margin="0,4,0,0" />
+                    <TextBlock x:Name="NavVersion" Text="v1.8.0" Foreground="#546880" FontSize="10.5" Margin="0,4,0,0" />
                 </StackPanel>
 
                 <StackPanel Margin="12,0,12,0">
@@ -252,4 +252,5 @@
         </Grid>
     </Grid>
 </Window>
+
 
