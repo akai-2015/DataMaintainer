@@ -1,0 +1,487 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using DataMaintainer.Models;
+using DataMaintainer.Services;
+
+namespace DataMaintainer;
+
+public partial class MainWindow : Window
+{
+    private readonly AppConfig _config;
+    private readonly LogService _log;
+    private readonly RunnerService _runner;
+    private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    private TargetConfig? _current;
+    private bool _loading;
+    private bool _scheduleOn;
+    private bool _busy;
+    private DateTime? _nextRun;
+
+    private readonly string _logDirectory;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        _logDirectory = Path.Combine(ConfigService.BaseDirectory, "logs");
+        _log = new LogService(_logDirectory);
+        _log.LineWritten += AppendLog;
+
+        try
+        {
+            _config = ConfigService.Load();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message + "\n\n将使用内置示例配置启动。", "配置读取失败",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            _config = new AppConfig
+            {
+                Targets =
+                {
+                    new TargetConfig { Name = "示例目标", Type = "SqlServer" }
+                }
+            };
+        }
+
+        _runner = new RunnerService(_config, _log);
+
+        if (_config.Targets.Count == 0)
+            _config.Targets.Add(new TargetConfig { Name = "新目标" });
+
+        Title = $"数据维护助手 · SQL Server / Access  v{UpdateService.VersionText}";
+        RefreshTargetCombo(0);
+        _tick.Tick += Tick_Tick;
+        _tick.Start();
+        Closing += (_, _) => _tick.Stop();
+
+        _log.Write($"程序启动，配置文件：{ConfigService.ConfigPath}");
+        foreach (var target in _config.Targets)
+            _log.Write($"已加载目标：{target.Name}（{target.Type}，{target.Tasks.Count} 个动作）");
+
+        if (_config.AutoStartSchedule)
+            Dispatcher.BeginInvoke(new Action(StartTimer), DispatcherPriority.Background);
+
+        // 启动后自动检查更新（设置里可关），失败只写日志
+        if (_config.Update.CheckOnStartup)
+        {
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                await Task.Delay(1200);
+                await CheckUpdateAsync(true);
+            }), DispatcherPriority.ApplicationIdle);
+        }
+    }
+
+    private void AppendLog(string line)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action<string>(AppendLog), line);
+            return;
+        }
+
+        LogBox.AppendText(line + Environment.NewLine);
+        if (LogBox.LineCount > 4000)
+            LogBox.Text = string.Join(Environment.NewLine, LogBox.Text.Split('\n').TakeLast(2000));
+        LogBox.ScrollToEnd();
+    }
+
+    // ---------- 目标 ----------
+
+    private void RefreshTargetCombo(int index)
+    {
+        _loading = true;
+        TargetCombo.ItemsSource = _config.Targets.Select(t => t.Name).ToList();
+
+        if (_config.Targets.Count == 0)
+        {
+            _current = null;
+            _loading = false;
+            ActionHint.Text = "";
+            return;
+        }
+
+        var i = Math.Clamp(index, 0, _config.Targets.Count - 1);
+        TargetCombo.SelectedIndex = i;
+        _current = _config.Targets[i];
+        _loading = false;
+
+        LoadCurrent();
+    }
+
+    private void LoadCurrent()
+    {
+        UpdateActionHint();
+    }
+
+    /// <summary>按钮下面那两行说明，随目标自动换。</summary>
+    private void UpdateActionHint()
+    {
+        var target = _current;
+        if (target is null)
+        {
+            ActionHint.Text = "";
+            return;
+        }
+
+        var del = RunnerService.Pick(target, "Delete");
+        var rep = RunnerService.Pick(target, "Replace");
+        var sb = new StringBuilder();
+
+        if (del.Count > 0)
+        {
+            var tables = string.Join(" / ", del.Select(t => t.Name.Replace("清空 ", "")));
+            sb.AppendLine($"删除：清空 {tables} 共 {del.Count} 张表"
+                          + (target.IsAccess ? "。" : "，并把自增重置为 1。"));
+        }
+
+        if (rep.Count > 0)
+        {
+            var code = EffectiveAuthCode(target);
+            var tip = string.IsNullOrWhiteSpace(code)
+                ? "还没填，请到「设置…」里填"
+                : $"已填好（{Mask(code)}）";
+            sb.AppendLine($"替换：把本库 app_para 里 para_id = soft_ver_auth 的值改成这个库的授权码，目前{tip}。");
+        }
+
+        sb.Append($"每次执行前都会自动备份，只保留最近 {_config.KeepBackups} 份；备份失败会直接中止，不会动数据。");
+        ActionHint.Text = sb.ToString().TrimEnd();
+
+        DeleteButton.IsEnabled = del.Count > 0;
+        ReplaceButton.IsEnabled = rep.Count > 0;
+    }
+
+    /// <summary>这个库实际会用哪个授权码：目标自己填了就用它，否则用默认值。</summary>
+    private string EffectiveAuthCode(TargetConfig target) =>
+        string.IsNullOrWhiteSpace(target.AuthCode) ? _config.AuthCode : target.AuthCode;
+
+    /// <summary>授权码只露头尾，避免整串贴在界面上。</summary>
+    private static string Mask(string code)
+    {
+        code = code.Trim();
+        if (code.Length <= 8) return code;
+        return code[..4] + "…" + code[^4..];
+    }
+
+    private void TargetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        var i = TargetCombo.SelectedIndex;
+        if (i < 0 || i >= _config.Targets.Count) return;
+
+        _current = _config.Targets[i];
+        UpdateActionHint();
+        SetStatus($"已切换到目标：{_current.Name}");
+    }
+
+    private void OpenSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SettingsWindow(_config) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+
+        _log.Write("设置已保存。" + Environment.NewLine + $"  → {ConfigService.ConfigPath}");
+        RefreshTargetCombo(0);
+        SetStatus("设置已保存");
+        SetBusy(_busy, null);
+    }
+
+    // ---------- 执行 ----------
+
+    private async void BackupOnly_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is null) return;
+        var target = _current;
+        SetBusy(true, "正在备份…");
+        try
+        {
+            await Task.Run(() => _runner.BackupOnlyAsync(target, CancellationToken.None));
+        }
+        finally
+        {
+            SetBusy(false, null);
+        }
+    }
+
+    private async void Delete_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is null) return;
+        var target = _current;
+
+        var tasks = RunnerService.Pick(target, "Delete");
+        if (tasks.Count == 0)
+        {
+            MessageBox.Show("当前目标没有可清空的表。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var tables = string.Join("\n", tasks.Select(t => "  · " + t.Name.Replace("清空 ", "")));
+        var confirm = MessageBox.Show(
+            $"将清空 {target.Name} 里的 {tasks.Count} 张表：\n\n{tables}\n\n" +
+            $"执行前会自动备份，只保留最近 {_config.KeepBackups} 份。继续？",
+            "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        SetBusy(true, $"正在删除 {target.Name} 的数据…");
+        try
+        {
+            var ok = await Task.Run(() => _runner.RunAsync(target, tasks, CancellationToken.None));
+            SetStatus(ok ? "删除完成" : "删除失败，详见日志");
+        }
+        finally
+        {
+            SetBusy(false, null);
+        }
+    }
+
+    private async void Replace_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is null) return;
+        var target = _current;
+
+        var tasks = RunnerService.Pick(target, "Replace");
+        if (tasks.Count == 0)
+        {
+            MessageBox.Show("当前目标没有可替换的内容。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var code = EffectiveAuthCode(target).Trim();
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            MessageBox.Show($"“{target.Name}”还没有填授权码。\n\n请点「设置…」，在「数据库连接 → 授权码」里填这个库自己的码（或填下面的默认授权码）后再点替换。",
+                "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            $"将把 {target.Name} 里 app_para 的 soft_ver_auth 替换成：\n\n  {code}\n\n" +
+            $"执行前会自动备份，只保留最近 {_config.KeepBackups} 份。继续？",
+            "确认替换", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        SetBusy(true, $"正在替换 {target.Name} 的参数…");
+        try
+        {
+            var ok = await Task.Run(() => _runner.RunAsync(target, tasks, CancellationToken.None));
+            SetStatus(ok ? "替换完成" : "替换失败，详见日志");
+        }
+        finally
+        {
+            SetBusy(false, null);
+        }
+    }
+
+    // ---------- 定时 ----------
+
+    private void StartTimer_Click(object sender, RoutedEventArgs e) => StartTimer();
+
+    private void StartTimer()
+    {
+        if (_config.IntervalMinutes <= 0) _config.IntervalMinutes = 60;
+
+        _scheduleOn = true;
+        _nextRun = DateTime.Now.AddMinutes(_config.IntervalMinutes);
+        StartTimerButton.IsEnabled = false;
+        StopTimerButton.IsEnabled = true;
+        _log.Write($"定时已启动：每 {_config.IntervalMinutes} 分钟执行一次（删除 + 替换，先备份），首次 {_nextRun:HH:mm:ss}。");
+        UpdateScheduleText();
+    }
+
+    private void StopTimer_Click(object sender, RoutedEventArgs e)
+    {
+        _scheduleOn = false;
+        _nextRun = null;
+        StartTimerButton.IsEnabled = true;
+        StopTimerButton.IsEnabled = false;
+        ScheduleText.Text = "定时未启动";
+        _log.Write("定时已停止。");
+    }
+
+    private async void Tick_Tick(object? sender, EventArgs e)
+    {
+        if (!_scheduleOn || _nextRun is null) return;
+
+        var left = _nextRun.Value - DateTime.Now;
+        if (left > TimeSpan.Zero)
+        {
+            UpdateScheduleText();
+            return;
+        }
+
+        _nextRun = DateTime.Now.AddMinutes(_config.IntervalMinutes);
+        UpdateScheduleText();
+
+        if (_busy || _runner.IsRunning) return;
+
+        SetBusy(true, "定时任务执行中…");
+        _log.Write("定时到点，开始执行各目标（删除 + 替换，先备份）。");
+        try
+        {
+            await Task.Run(() => _runner.RunAllAsync(CancellationToken.None));
+            SetStatus("定时执行完成");
+        }
+        catch (Exception ex)
+        {
+            _log.Write("定时执行异常：" + ex.Message);
+        }
+        finally
+        {
+            SetBusy(false, null);
+        }
+    }
+
+    private void UpdateScheduleText()
+    {
+        if (!_scheduleOn || _nextRun is null)
+        {
+            ScheduleText.Text = "定时未启动";
+            return;
+        }
+
+        var left = _nextRun.Value - DateTime.Now;
+        if (left < TimeSpan.Zero) left = TimeSpan.Zero;
+        ScheduleText.Text = $"定时：每 {_config.IntervalMinutes} 分钟 · 下次 {_nextRun:MM-dd HH:mm:ss}（剩 {(int)left.TotalMinutes:00}:{left.Seconds:00}）";
+    }
+
+    // ---------- 升级 ----------
+
+    private bool _checkingUpdate;
+
+    private async void Upgrade_Click(object sender, RoutedEventArgs e) => await CheckUpdateAsync(false);
+
+    /// <summary>silent = 启动时自动检查，失败只在日志里记一笔，不打扰。</summary>
+    private async Task CheckUpdateAsync(bool silent)
+    {
+        if (_checkingUpdate) return;
+        _checkingUpdate = true;
+
+        try
+        {
+            if (!silent)
+            {
+                SetStatus("正在检查升级…");
+                _log.Write($"正在检查升级（当前 v{UpdateService.VersionText}）…");
+            }
+
+            UpdateInfo? info;
+            try
+            {
+                info = await Task.Run(() => UpdateService.CheckAsync(_config.Update, CancellationToken.None));
+            }
+            catch (Exception ex)
+            {
+                _log.Write("升级检查失败：" + ex.Message);
+                if (silent) return;
+                MessageBox.Show(ex.Message, "升级", MessageBoxButton.OK, MessageBoxImage.Warning);
+                SetStatus("升级检查失败");
+                return;
+            }
+
+            var latest = UpdateService.ParseVersion(info?.Version);
+            var current = UpdateService.CurrentVersion;
+
+            if (info is null || latest is null || latest <= current)
+            {
+                _log.Write($"已是最新版本（v{UpdateService.VersionText}）。");
+                SetStatus("已是最新版本");
+                if (!silent)
+                    MessageBox.Show($"已是最新版本：v{UpdateService.VersionText}。", "升级",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            _log.Write($"发现新版本 {info.Version}（当前 v{UpdateService.VersionText}）。");
+            SetStatus($"发现新版本 {info.Version}");
+
+            var notes = string.IsNullOrWhiteSpace(info.Notes) ? "" : $"\n\n更新说明：\n{Trim(info.Notes, 600)}\n";
+            var ask = MessageBox.Show(
+                $"发现新版本 {info.Version}（当前 v{UpdateService.VersionText}）。{notes}\n现在下载并升级吗？\n\n" +
+                "升级会先下载整包，然后自动关闭程序、替换文件并重新启动。",
+                "发现新版本", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (ask != MessageBoxResult.Yes)
+            {
+                _log.Write("用户取消升级。");
+                return;
+            }
+
+            var zip = Path.Combine(Path.GetTempPath(), "DataMaintainerUpdate",
+                $"DataMaintainer-{latest}.zip");
+            var progress = new Progress<double>(p => SetStatus($"正在下载 {info.Version} · {p:0}%"));
+
+            SetBusy(true, $"正在下载 {info.Version}…");
+            try
+            {
+                await Task.Run(() => UpdateService.DownloadAsync(info, zip, progress, CancellationToken.None));
+            }
+            catch (Exception ex)
+            {
+                _log.Write("下载升级包失败：" + ex.Message);
+                MessageBox.Show("下载失败：" + ex.Message, "升级失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                SetStatus("下载失败");
+                return;
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
+
+            var apply = MessageBox.Show(
+                $"升级包已下载：\n{zip}\n\n现在替换并重启程序？（建议先确认没有正在执行的任务）",
+                "开始升级", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (apply != MessageBoxResult.Yes)
+            {
+                _log.Write("升级包已下载，用户选择稍后手动升级。");
+                SetStatus("升级包已下载，未替换");
+                return;
+            }
+
+            UpdateService.ApplyAndRestart(zip, _log);
+        }
+        finally
+        {
+            _checkingUpdate = false;
+        }
+    }
+
+    private static string Trim(string text, int max) =>
+        text.Length <= max ? text : text[..max] + "…";
+
+    // ---------- 杂项 ----------
+
+    private void OpenBackupDir_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is null) return;
+        var dir = BackupService.ResolveDirectory(_config, _current);
+        Directory.CreateDirectory(dir);
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+    }
+
+    private void OpenLogDir_Click(object sender, RoutedEventArgs e)
+    {
+        Directory.CreateDirectory(_logDirectory);
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_logDirectory}\"") { UseShellExecute = true });
+    }
+
+    private void SetStatus(string text) => StatusText.Text = text;
+
+    private void SetBusy(bool busy, string? status)
+    {
+        _busy = busy;
+        if (status is not null) SetStatus(status);
+
+        StartTimerButton.IsEnabled = !busy && !_scheduleOn;
+        StopTimerButton.IsEnabled = !busy && _scheduleOn;
+
+        var hasDelete = _current is not null && RunnerService.Pick(_current, "Delete").Count > 0;
+        var hasReplace = _current is not null && RunnerService.Pick(_current, "Replace").Count > 0;
+        DeleteButton.IsEnabled = !busy && hasDelete;
+        ReplaceButton.IsEnabled = !busy && hasReplace;
+        UpgradeButton.IsEnabled = !busy && !_checkingUpdate;
+    }
+}

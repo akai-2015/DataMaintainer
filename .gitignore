@@ -1,0 +1,17 @@
+bin/
+obj/
+publish/
+publish-x86/
+_pkg_*/
+Backups/
+logs/
+*.zip
+*.user
+*.pdb
+
+# 本机真实配置（含连接串、密码），绝不入库
+config.json
+
+# 打包/运行截图
+v*-*.png
+运行截图*.png

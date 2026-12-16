@@ -1,0 +1,245 @@
+# 数据维护助手（DataMaintainer）
+
+WPF + .NET 10 的桌面小工具：按预设 SQL 定时修改 / 删除 SQL Server 与 Access（mdb/accdb）里的数据，**每次改动前自动备份，只保留最近 5 份**。
+
+## 1. 它做什么
+
+一次运行的固定流程（每个目标独立执行）：
+
+1. **备份** —— SQL Server 走 `BACKUP DATABASE` 生成 `.bak`；Access 走整文件快照复制。
+2. **清理旧备份** —— 同目录下按创建时间只留最新 5 份（份数可改）。
+3. **执行预设语句** —— 该目标下所有启用的任务放在**一个事务**里，任一失败全部回滚。
+4. **写日志** —— 界面实时显示，同时落盘到 `logs\yyyyMMdd.log`。
+
+备份失败时**不会**执行任何修改，直接中止。
+
+## 2. 运行环境
+
+| 场景 | 要求 |
+| --- | --- |
+| 用发布包运行 | Windows 10/11 x64，无需安装 .NET |
+| 用源码运行 | .NET 10 SDK |
+| 连 Access（mdb/accdb） | 安装 **Microsoft Access Database Engine 2016 Redistributable（x64）**，需管理员权限安装；装了 Office（64 位）一般已自带 |
+| 连 SQL Server | 账号需有该库的备份权限（`db_backupoperator` 或更高） |
+
+Access 引擎下载：<https://www.microsoft.com/download/details.aspx?id=54920>（选 `accessdatabaseengine_X64.exe`）。
+
+## 3. 界面用法
+
+主界面只留两个动作按钮，其余全部收在「设置…」里。
+
+**主界面**
+
+- **目标**：一个目标 = 一个数据库。可以建多个（SQL 库 + mdb），定时执行时依次处理所有目标。
+- **删除**：一键清空预设的表（SQL Server 顺带把自增重置为 1）。点击后先弹确认框列出要清空的表，确认才开始。
+- **替换**：把 `app_para` 里 `para_id = soft_ver_auth` 的 `para_value` 改成「设置」里填的授权码。
+- **升级**：一键升级。点一下自动去 GitHub 读最新版本，比当前版本新就下载、替换文件、自动重启；**不用填仓库、Token 或清单地址**，升级源已内置在程序里。
+- 两个按钮都只作用于**当前目标**，执行前必定先备份；**备份失败直接中止，不会改数据**。
+- **备份**：只备份不改数据。**备份目录 / 日志**：直接打开对应文件夹。
+- **开始定时**：按「定时间隔」循环，到点对每个目标依次执行「删除 + 替换」（同样先备份）；程序开着才生效。
+
+**设置窗口（点「设置…」打开）**
+
+- **数据库连接**：目标的新建/删除/切换、名称、类型、连接串、MDB 路径、**MDB 密码**、备份目录，以及「测试连接」。
+  - 类型选 `Access` 时「密码」框可填；类型是 `SQL Server` 时该框自动禁用（SQL 的密码写在连接串里）。
+  - 填了密码后，连接串会自动带上 `Jet OLEDB:Database Password=...`，备份（整文件复制）、测试连接、执行都无需另外设置。
+  - 密码以明文保存在 `config.json` 的 `MdbPassword` 字段，仅用于连库；文件请放在受控目录。
+- **备份与定时**：保留备份份数、定时间隔、命令超时、跳过备份、启动后自动开始定时。
+- **授权码与升级**：
+  - **默认授权码**：某个目标没单独填授权码时用它。它存在 `config.json` 的 `AuthCode`。
+  - **启动时自动检查更新**：勾上后每次启动后台静默检查，有新版才弹窗；检查失败只写日志。
+  - **升级源不用填**：程序内置 `akai-2015/DataMaintainer`，点主界面的「升级」即可。要让别人也能升级，这个仓库需要是 **Public**，并且发布 Release 时把 `win-x64` 那个 zip 作为附件上传。
+- **语句（高级）**：左边列出两个按钮下的条目（删除 · 清空 xxx / 替换 · 修改授权码），右边可查看和修改该条实际执行的 SQL。一般不用动；`{AUTH_CODE}` 会在运行时换成设置里的授权码。
+- 点「保存」才写回 `config.json`，点「取消」整份丢弃。
+
+
+## 4. SQL 占位符
+
+写死的日期每次都要改太麻烦，语句里可直接用：
+
+| 占位符 | 替换结果（示例） |
+| --- | --- |
+| `{TODAY}` | 2026-12-15 |
+| `{YESTERDAY}` | 2026-12-14 |
+| `{TOMORROW}` | 2026-12-16 |
+| `{NOW}` | 2026-12-15 17:45:00 |
+| `{MONTH_START}` | 2026-12-01 |
+| `{YEAR_START}` | 2026-01-01 |
+
+示例：
+
+```sql
+-- 修改：把昨天以前的订单状态置为已完成
+UPDATE dbo.[Order] SET Status = 2 WHERE Status = 1 AND CreateTime < '{YESTERDAY}'
+
+-- 删除：清理今天的同步日志
+DELETE FROM dbo.SyncLog WHERE LogTime < '{TODAY}'
+
+-- 预览统计（可选，返回单个数字，执行前记进日志）
+SELECT COUNT(*) FROM dbo.SyncLog WHERE LogTime < '{TODAY}'
+```
+
+Access 写法同理，只是表名/字段名用方括号包起来更稳：
+
+```sql
+UPDATE [Ledger] SET [Exported] = True WHERE [ExportDate] < '{YESTERDAY}'
+```
+
+## 5. 配置文件
+
+`config.json` 就在 exe 旁边，界面保存时自动写回；也可以直接改文本（支持 `//` 注释和尾逗号）。
+
+```jsonc
+{
+  "BackupRoot": "Backups",      // 备份根目录，相对路径按 exe 目录
+  "KeepBackups": 5,             // 每个目标保留几份
+  "IntervalMinutes": 60,        // 定时间隔
+  "AutoStartSchedule": false,   // 启动后自动开始定时
+  "CommandTimeoutSeconds": 120, // 单条 SQL 超时
+  "AuthCode": "",               // 默认授权码（目标里没单独填时用它）
+  "Update": {                   // 在线升级（源内置，一般不用改）
+    "Repository": "akai-2015/DataMaintainer",  // 内置的 GitHub 仓库
+    "CheckOnStartup": true      // 启动时自动检查
+  },
+  "Targets": [
+    {
+      "Name": "业务库",
+      "Type": "SqlServer",       // SqlServer / Access
+      "ConnectionString": "Server=127.0.0.1;Database=YourDb;User Id=sa;Password=***;TrustServerCertificate=True;Encrypt=False",
+      "MdbPath": "",
+      "MdbPassword": "",
+      "BackupDirectory": "",     // 留空用 BackupRoot\目标名
+      "SkipBackup": false,
+      "Tasks": [
+        {
+          "Enabled": true,
+          "Name": "清空 mup_lic",                   // 表名提示
+          "Action": "Delete",                       // Delete = 归“删除”按钮；Replace = 归“替换”按钮
+          "Description": "删除表中全部数据",          // 日志/确认框里的说明
+          "Kind": "Delete",
+          "Sql": "DELETE FROM dbo.[mup_lic];",
+          "PreviewSql": ""
+        },
+        {
+          "Enabled": true,
+          "Name": "修改授权码 soft_ver_auth",
+          "Action": "Replace",
+          "Description": "把 app_para 中 para_id=soft_ver_auth 的值改成上方填写的“新的授权码”",
+          "Kind": "Update",
+          "Sql": "UPDATE dbo.app_para SET para_value = '{AUTH_CODE}' WHERE para_id = 'soft_ver_auth';",
+          "PreviewSql": ""
+        }
+      ]
+    }
+  ]
+}
+```
+
+`{AUTH_CODE}` 是内置占位符：执行前会替换成界面里填的「新的授权码」，没填就跳过这条并写日志。
+
+## 6. 备份与恢复
+
+- 备份文件命名：`库名_20261215_174548_255.bak` / `ledger_20261215_174548_255.mdb`（秒 + 毫秒，避免重名）。
+- 保留 5 份即最多 5 次运行的历史，第 6 次运行会删掉最旧的一份。
+- Access 的备份在本地目录，程序自己按数量删。
+- **SQL Server 的备份在服务器上**，本地删不到，程序会连到服务器读备份文件头里的真实完成时间（`RESTORE HEADERONLY`），再用 `master.dbo.xp_delete_file` 从最旧的一份开始删，一次一份，删到只剩 5 份为止。所以目标里的「备份到」必须填**服务器本机路径**（例如 `D:\DataMaintainerBackup\ihr_db`），填本机路径会备份失败。
+- 恢复 SQL Server：`RESTORE DATABASE [YourDb] FROM DISK = N'...bak' WITH REPLACE`。
+- 恢复 Access：关掉程序，把对应 `.mdb` 快照复制回原路径覆盖即可。
+
+## 7. 常见问题
+
+**「28000 登录失败」/「provider is not registered」**
+SQL 看账号密码与实例名；Access 看驱动：程序会依次试 `ACE 16.0` → `ACE 12.0` → `Microsoft.Jet.OLEDB.4.0`。本机没装 ACE 时，老 .mdb 用 **x86 版**（`publish-x86\DataMaintainer.exe`）就能直连，x64 版需要另装 Access 数据库引擎。
+
+**Access 带密码打不开**
+在「设置 → 目标 → 密码」里填 mdb 的数据库密码（对应连接串里的 `Jet OLEDB:Database Password`），留空表示无密码。
+
+**SQL Server 备份报「拒绝访问」**
+`BACKUP DATABASE` 是由 SQL Server 服务账号写文件，不是当前用户。把备份目录设成服务账号可写的路径（或共享），必要时给 `NT SERVICE\MSSQLSERVER` 授权。
+
+**SQL Server Express 备份报「不支持 WITH COMPRESSION」**
+Express 版不支持备份压缩，程序默认不压缩，不用管；自己手写 `BACKUP` 时也别加 `COMPRESSION`。
+
+**清空表时报「不包含标识列」**
+老版本语句里写死了 `DBCC CHECKIDENT`。现在 SQL 目标的清空语句带条件判断，表没有自增列就跳过重置（`config.sample.json` 里就是这份写法）。
+
+**两个库的授权码不一样**
+每个目标在「设置 → 数据库连接 → 授权码」里有自己的授权码，点「替换」只会把当前选中那个库的值写成它自己的码，两个库互不影响。目标里留空时才用下面的「默认授权码」。
+
+**Access 备份报「文件被占用」**
+说明有别的程序以独占方式打开了 mdb（比如 Access 客户端、某个老系统）。关掉后再跑，或让源程序以共享模式打开。
+
+**定时没触发**
+定时靠程序自身的计时器，程序必须开着；电脑休眠/睡眠期间不会跑。可以把它放进「启动」文件夹或加一个登录时触发的计划任务。
+
+**服务器端旧备份删不掉**
+清理只删「本程序命名规则生成的 .bak」，且需要 `sa` 之类有 `xp_delete_file` 权限的账号；删不动会在日志里写明原因，备份本身不受影响。
+
+## 8. 构建与发布
+
+```powershell
+# 调试运行
+dotnet run --project DataMaintainer.csproj
+
+# 生成免安装运行包（自包含，目标机不需要装 .NET）
+dotnet publish DataMaintainer.csproj -c Release -r win-x64 --self-contained true -o publish
+```
+
+发布目录里的 `DataMaintainer.exe` 双击即用，`config.json` 首次运行自动生成示例。
+
+## 9. 上传 GitHub 与发布新版本
+
+仓库已建好：<https://github.com/akai-2015/DataMaintainer>。二进制文件（Assets 图标）和 60MB 的包没法用命令行代传，用下面两个脚本一趟搞定。Token 在 GitHub → Settings → Developer settings → Personal access tokens 生成，勾 `repo` 权限即可。
+
+```powershell
+# ① 首次把本地源码推到 GitHub（含 Assets）
+.\推送到GitHub.ps1 -Token ghp_xxxxxxxx
+
+# ② 以后每发一版：编译 + 打包 + 建 Release + 上传 zip
+.\发布新版本.ps1 -Token ghp_xxxxxxxx -Version 1.4.0 -Notes "界面只留删除/替换/升级"
+```
+
+发完之后，程序里点「升级」就能看到新版本并下载升级。几个点：
+
+- 程序读的是 **Latest Release 里的 `.zip` 附件**（优先 `win-x64`），所以发版一定要挂 zip。
+- 升级源内置在程序里，界面上不用填任何参数；但**仓库必须是 Public**，否则客户端匿名读不到 Release，会提示“还取不到升级包”。注意公有仓库别再往里提交带真实连接信息的 `config.json`（用 `config.sample.json` 代替）。
+- 升级过程：下载到 `%TEMP%\DataMaintainerUpdate\` → 生成一次性 PowerShell 脚本 → 程序退出 → 脚本解压覆盖程序目录 → 重新拉起 exe。过程日志在 `%TEMP%\DataMaintainerUpdate\apply.log`，失败可以直接手动解压那个 zip 覆盖。
+
+## 10. 代码结构
+
+```
+DataMaintainer/
+├─ MainWindow.xaml(.cs)        界面与定时调度、升级入口
+├─ SettingsWindow.xaml(.cs)    设置：连接 / 备份定时 / 授权码与升级 / 语句
+├─ Models/Settings.cs          配置模型（AppConfig / TargetConfig / MaintenanceTask / UpdateSettings）
+├─ Models/SqlTemplate.cs       日期占位符替换
+└─ Services/
+   ├─ ConfigService.cs         config.json 读写
+   ├─ BackupService.cs         整库备份 / mdb 快照 / 保留份数清理
+   ├─ DatabaseService.cs       连接、预览统计、事务执行
+   ├─ RunnerService.cs         备份→清理→执行 的编排
+   ├─ UpdateService.cs         版本比对、下载升级包、替换后重启
+   └─ LogService.cs            界面 + 文件日志
+```
+
+## 11. 版本变更
+
+**1.4.0（2026-12-16）**
+- 升级改成**一键**：主界面「升 级」按钮直接查 GitHub → 下载 → 替换 → 重启；设置里删掉了「GitHub 仓库 / Token / 自定义清单」三项，升级源内置，不用填任何东西。
+- 设置窗口的「授权码与升级」现在只剩「默认授权码」「启动时自动检查更新」和版本号。
+
+**1.3.0（2026-12-16）**
+- 授权码改成**每个目标一份**：设置里「数据库连接 → 授权码」填这个库自己的码，替换时只写当前选中的库；留空才回落到「授权码与升级」里的默认授权码。
+- 主界面提示会显示当前目标实际用的码（只露头尾），切换目标即变。
+
+**1.2.0（2026-12-16）**
+- Access 连接串加了 `Microsoft.Jet.OLEDB.4.0` 回退：没装 ACE 的机器用 x86 版即可直连老 .mdb；带密码的 mdb 在设置里填密码即可。
+- SQL Server 清空语句改为条件式 `DBCC CHECKIDENT`：表没有自增列时不再报「不包含标识列」。
+- SQL Server 旧备份清理重写：读备份文件头的真实完成时间，一次删一份，精确保留 `KeepBackups` 份（Express 版同样可用）。
+- 新增 x86 运行包（`publish-x86`），用于免安装 Access 引擎直连老 mdb。
+- 新增 `config.sample.json`：干净的示例配置，两个目标各自带正确语句。
+
+**1.1.0**
+- 授权码移到「设置」、新增检查更新 / 自动升级 / GitHub 仓库配置。
+- 界面收成「删除」「替换」两个按钮，SQL 全部收进设置。
+

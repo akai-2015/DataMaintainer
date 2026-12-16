@@ -1,0 +1,148 @@
+{
+  "BackupRoot": "Backups",
+  "KeepBackups": 5,
+  "IntervalMinutes": 60,
+  "AutoStartSchedule": false,
+  "CommandTimeoutSeconds": 120,
+  "AuthCode": "",
+  "Targets": [
+    {
+      "Name": "业务库（SQL Server）",
+      "Type": "SqlServer",
+      "ConnectionString": "",
+      "MdbPath": "",
+      "MdbPassword": "",
+      "BackupDirectory": "",
+      "AuthCode": "",
+      "SkipBackup": false,
+      "Tasks": [
+        {
+          "Enabled": true,
+          "Name": "清空 mup_licence_ext",
+          "Description": "删除表中全部数据（有自增列时同时把自增重置为 1）",
+          "Kind": "Delete",
+          "Action": "Delete",
+          "Sql": "DELETE FROM dbo.[mup_licence_ext];\nIF EXISTS (SELECT 1 FROM sys.identity_columns WHERE object_id = OBJECT_ID('dbo.[mup_licence_ext]'))\n    DBCC CHECKIDENT ('dbo.mup_licence_ext', RESEED, 0);",
+          "PreviewSql": "SELECT COUNT(*) FROM dbo.[mup_licence_ext]"
+        },
+        {
+          "Enabled": true,
+          "Name": "清空 mup_lic_online",
+          "Description": "删除表中全部数据（有自增列时同时把自增重置为 1）",
+          "Kind": "Delete",
+          "Action": "Delete",
+          "Sql": "DELETE FROM dbo.[mup_lic_online];\nIF EXISTS (SELECT 1 FROM sys.identity_columns WHERE object_id = OBJECT_ID('dbo.[mup_lic_online]'))\n    DBCC CHECKIDENT ('dbo.mup_lic_online', RESEED, 0);",
+          "PreviewSql": "SELECT COUNT(*) FROM dbo.[mup_lic_online]"
+        },
+        {
+          "Enabled": true,
+          "Name": "清空 mup_lic_para",
+          "Description": "删除表中全部数据（有自增列时同时把自增重置为 1）",
+          "Kind": "Delete",
+          "Action": "Delete",
+          "Sql": "DELETE FROM dbo.[mup_lic_para];\nIF EXISTS (SELECT 1 FROM sys.identity_columns WHERE object_id = OBJECT_ID('dbo.[mup_lic_para]'))\n    DBCC CHECKIDENT ('dbo.mup_lic_para', RESEED, 0);",
+          "PreviewSql": "SELECT COUNT(*) FROM dbo.[mup_lic_para]"
+        },
+        {
+          "Enabled": true,
+          "Name": "清空 mup_lic",
+          "Description": "删除表中全部数据（有自增列时同时把自增重置为 1）",
+          "Kind": "Delete",
+          "Action": "Delete",
+          "Sql": "DELETE FROM dbo.[mup_lic];\nIF EXISTS (SELECT 1 FROM sys.identity_columns WHERE object_id = OBJECT_ID('dbo.[mup_lic]'))\n    DBCC CHECKIDENT ('dbo.mup_lic', RESEED, 0);",
+          "PreviewSql": "SELECT COUNT(*) FROM dbo.[mup_lic]"
+        },
+        {
+          "Enabled": true,
+          "Name": "清空 mup_licence",
+          "Description": "删除表中全部数据（有自增列时同时把自增重置为 1）",
+          "Kind": "Delete",
+          "Action": "Delete",
+          "Sql": "DELETE FROM dbo.[mup_licence];\nIF EXISTS (SELECT 1 FROM sys.identity_columns WHERE object_id = OBJECT_ID('dbo.[mup_licence]'))\n    DBCC CHECKIDENT ('dbo.mup_licence', RESEED, 0);",
+          "PreviewSql": "SELECT COUNT(*) FROM dbo.[mup_licence]"
+        },
+        {
+          "Enabled": true,
+          "Name": "修改授权码 soft_ver_auth",
+          "Description": "把 app_para 中 para_id=soft_ver_auth 的值改成设置里给这个库填的授权码",
+          "Kind": "Update",
+          "Action": "Replace",
+          "Sql": "UPDATE dbo.app_para SET para_value = '{AUTH_CODE}' WHERE para_id = 'soft_ver_auth';",
+          "PreviewSql": "SELECT COUNT(*) FROM dbo.app_para WHERE para_id = 'soft_ver_auth'"
+        }
+      ],
+      "IsAccess": false
+    },
+    {
+      "Name": "本地台账（Access）",
+      "Type": "Access",
+      "ConnectionString": "",
+      "MdbPath": "",
+      "MdbPassword": "",
+      "BackupDirectory": "",
+      "AuthCode": "",
+      "SkipBackup": false,
+      "Tasks": [
+        {
+          "Enabled": true,
+          "Name": "清空 mup_licence_ext",
+          "Description": "删除表中全部数据",
+          "Kind": "Delete",
+          "Action": "Delete",
+          "Sql": "DELETE FROM [mup_licence_ext]",
+          "PreviewSql": "SELECT COUNT(*) FROM [mup_licence_ext]"
+        },
+        {
+          "Enabled": true,
+          "Name": "清空 mup_lic_online",
+          "Description": "删除表中全部数据",
+          "Kind": "Delete",
+          "Action": "Delete",
+          "Sql": "DELETE FROM [mup_lic_online]",
+          "PreviewSql": "SELECT COUNT(*) FROM [mup_lic_online]"
+        },
+        {
+          "Enabled": true,
+          "Name": "清空 mup_lic_para",
+          "Description": "删除表中全部数据",
+          "Kind": "Delete",
+          "Action": "Delete",
+          "Sql": "DELETE FROM [mup_lic_para]",
+          "PreviewSql": "SELECT COUNT(*) FROM [mup_lic_para]"
+        },
+        {
+          "Enabled": true,
+          "Name": "清空 mup_lic",
+          "Description": "删除表中全部数据",
+          "Kind": "Delete",
+          "Action": "Delete",
+          "Sql": "DELETE FROM [mup_lic]",
+          "PreviewSql": "SELECT COUNT(*) FROM [mup_lic]"
+        },
+        {
+          "Enabled": true,
+          "Name": "清空 mup_licence",
+          "Description": "删除表中全部数据",
+          "Kind": "Delete",
+          "Action": "Delete",
+          "Sql": "DELETE FROM [mup_licence]",
+          "PreviewSql": "SELECT COUNT(*) FROM [mup_licence]"
+        },
+        {
+          "Enabled": true,
+          "Name": "修改授权码 soft_ver_auth",
+          "Description": "把 app_para 中 para_id=soft_ver_auth 的值改成设置里给这个库填的授权码",
+          "Kind": "Update",
+          "Action": "Replace",
+          "Sql": "UPDATE [app_para] SET [para_value] = '{AUTH_CODE}' WHERE [para_id] = 'soft_ver_auth'",
+          "PreviewSql": "SELECT COUNT(*) FROM [app_para] WHERE [para_id] = 'soft_ver_auth'"
+        }
+      ],
+      "IsAccess": true
+    }
+  ],
+  "Update": {
+    "Repository": "akai-2015/DataMaintainer",
+    "CheckOnStartup": true
+  }
+}

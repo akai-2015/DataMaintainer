@@ -1,0 +1,239 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using System.Windows.Controls;
+using DataMaintainer.Models;
+using DataMaintainer.Services;
+using Microsoft.Win32;
+
+namespace DataMaintainer;
+
+/// <summary>设置窗口：连接信息、备份与定时、以及各动作背后的语句。</summary>
+public partial class SettingsWindow : Window
+{
+    private readonly AppConfig _original;   // 主窗口持有的对象，保存时回填
+    private readonly AppConfig _config;     // 本次编辑用的副本
+    private readonly ObservableCollection<TaskRow> _rows = new();
+
+    private TargetConfig? _current;
+    private bool _loading;
+    private bool _syncingSql;
+
+    public SettingsWindow(AppConfig config)
+    {
+        InitializeComponent();
+
+        _original = config;
+        _config = ConfigService.Clone(config);
+        TaskList.ItemsSource = _rows;
+
+        KeepBox.Text = _config.KeepBackups.ToString();
+        IntervalBox.Text = _config.IntervalMinutes.ToString();
+        TimeoutBox.Text = _config.CommandTimeoutSeconds.ToString();
+        AutoStartCheck.IsChecked = _config.AutoStartSchedule;
+
+        AuthCodeBox.Text = _config.AuthCode;
+        AutoUpdateCheck.IsChecked = _config.Update.CheckOnStartup;
+        VersionText.Text = $"当前版本 v{UpdateService.VersionText}";
+
+        if (_config.Targets.Count == 0)
+            _config.Targets.Add(new TargetConfig { Name = "新目标" });
+
+        RefreshTargetCombo(0);
+    }
+
+    // ---------- 目标 ----------
+
+    private void RefreshTargetCombo(int index)
+    {
+        _loading = true;
+        TargetCombo.ItemsSource = _config.Targets.Select(t => t.Name).ToList();
+        var i = Math.Clamp(index, 0, Math.Max(0, _config.Targets.Count - 1));
+        TargetCombo.SelectedIndex = i;
+        _current = _config.Targets.Count > 0 ? _config.Targets[i] : null;
+        _loading = false;
+        if (_current is not null) LoadTarget(_current);
+    }
+
+    private void LoadTarget(TargetConfig target)
+    {
+        _loading = true;
+        NameBox.Text = target.Name;
+        TypeCombo.SelectedIndex = target.IsAccess ? 1 : 0;
+        ConnectionBox.Text = target.ConnectionString;
+        MdbPathBox.Text = target.MdbPath;
+        MdbPwdBox.Password = target.MdbPassword;
+        BackupDirBox.Text = target.BackupDirectory;
+        TargetAuthBox.Text = target.AuthCode;
+        SkipBackupCheck.IsChecked = target.SkipBackup;
+        ConnectionBox.IsEnabled = !target.IsAccess;
+        MdbPathBox.IsEnabled = target.IsAccess;
+        MdbPwdBox.IsEnabled = target.IsAccess;
+        _loading = false;
+
+        _rows.Clear();
+        foreach (var task in target.Tasks)
+            _rows.Add(new TaskRow(task));
+
+        TaskList.SelectedIndex = _rows.Count > 0 ? 0 : -1;
+        if (_rows.Count == 0) ShowSql("");
+    }
+
+    private void TargetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        var i = TargetCombo.SelectedIndex;
+        if (i < 0 || i >= _config.Targets.Count) return;
+        _current = _config.Targets[i];
+        LoadTarget(_current);
+    }
+
+    private void TypeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var isAccess = TypeCombo.SelectedIndex == 1;
+        ConnectionBox.IsEnabled = !isAccess;
+        MdbPathBox.IsEnabled = isAccess;
+        MdbPwdBox.IsEnabled = isAccess;
+    }
+
+    private void AddTarget_Click(object sender, RoutedEventArgs e)
+    {
+        var target = new TargetConfig { Name = $"新目标 {_config.Targets.Count + 1}" };
+        _config.Targets.Add(target);
+        RefreshTargetCombo(_config.Targets.Count - 1);
+    }
+
+    private void RemoveTarget_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is null) return;
+        if (_config.Targets.Count <= 1)
+        {
+            MessageBox.Show("至少保留一个目标。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (MessageBox.Show($"确定删除目标“{_current.Name}”？只删配置，不动数据库和已有备份。", "确认删除",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        _config.Targets.Remove(_current);
+        RefreshTargetCombo(0);
+    }
+
+    private void BrowseMdb_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择 Access 数据库",
+            Filter = "Access 数据库|*.mdb;*.accdb|所有文件|*.*"
+        };
+        if (dialog.ShowDialog() == true)
+            MdbPathBox.Text = dialog.FileName;
+    }
+
+    private void BrowseBackupDir_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "选择备份目录" };
+        if (dialog.ShowDialog() == true)
+            BackupDirBox.Text = dialog.FolderName;
+    }
+
+    private async void TestConnection_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is null) return;
+        FlushIntoTarget(_current);
+
+        try
+        {
+            var info = await Task.Run(() => DatabaseService.TestAsync(_current, _config.CommandTimeoutSeconds, CancellationToken.None));
+            MessageBox.Show(info, "连接成功", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "连接失败", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    // ---------- 语句 ----------
+
+    private void ShowSql(string sql)
+    {
+        _syncingSql = true;
+        SqlBox.Text = sql;
+        SqlBox.IsEnabled = _rows.Count > 0;
+        _syncingSql = false;
+    }
+
+    private void TaskList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        ShowSql((TaskList.SelectedItem as TaskRow)?.Task.Sql ?? "");
+    }
+
+    private void SqlBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_syncingSql) return;
+        if (TaskList.SelectedItem is TaskRow row)
+            row.Task.Sql = SqlBox.Text;
+    }
+
+    // ---------- 保存 ----------
+
+    private void FlushIntoTarget(TargetConfig target)
+    {
+        target.Name = string.IsNullOrWhiteSpace(NameBox.Text) ? target.Name : NameBox.Text.Trim();
+        target.Type = TypeCombo.SelectedIndex == 1 ? "Access" : "SqlServer";
+        target.ConnectionString = ConnectionBox.Text.Trim();
+        target.MdbPath = MdbPathBox.Text.Trim();
+        target.MdbPassword = MdbPwdBox.Password;
+        target.BackupDirectory = BackupDirBox.Text.Trim();
+        target.AuthCode = TargetAuthBox.Text.Trim();
+        target.SkipBackup = SkipBackupCheck.IsChecked == true;
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is not null) FlushIntoTarget(_current);
+
+        if (int.TryParse(KeepBox.Text.Trim(), out var keep) && keep > 0) _config.KeepBackups = keep;
+        if (int.TryParse(IntervalBox.Text.Trim(), out var interval) && interval > 0) _config.IntervalMinutes = interval;
+        if (int.TryParse(TimeoutBox.Text.Trim(), out var timeout) && timeout > 0) _config.CommandTimeoutSeconds = timeout;
+        _config.AutoStartSchedule = AutoStartCheck.IsChecked == true;
+
+        _config.AuthCode = AuthCodeBox.Text.Trim();
+        _config.Update.Repository = UpdateSettings.DefaultRepository;
+        _config.Update.CheckOnStartup = AutoUpdateCheck.IsChecked == true;
+
+        try
+        {
+            ConfigService.CopyInto(_config, _original);
+            ConfigService.Save(_original);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("保存失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        DialogResult = true;
+    }
+
+    private void Cancel_Click(object sender, RoutedEventArgs e) => DialogResult = false;
+}
+
+/// <summary>语句列表里的一行。</summary>
+public sealed class TaskRow
+{
+    public TaskRow(MaintenanceTask task) => Task = task;
+
+    public MaintenanceTask Task { get; }
+
+    public string Display => $"{Label(Task.Action)} · {Task.Name}";
+
+    public override string ToString() => Display;
+
+    private static string Label(string action) => action switch
+    {
+        "Delete" => "删除",
+        "Replace" => "替换",
+        _ => "其他"
+    };
+}
