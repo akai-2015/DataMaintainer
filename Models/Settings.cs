@@ -27,7 +27,49 @@ public sealed class AppConfig
     /// <summary>在线升级设置。</summary>
     public UpdateSettings Update { get; set; } = new();
 
+    /// <summary>考勤机采集设置（左侧菜单「考勤与采集」用）。</summary>
+    public AttendanceSettings Attendance { get; set; } = new();
+
     public List<TargetConfig> Targets { get; set; } = new();
+}
+
+/// <summary>考勤与采集：5 台中控考勤机的探活与打卡读取。</summary>
+public sealed class AttendanceSettings
+{
+    /// <summary>设备探活间隔（分钟）。</summary>
+    public int ProbeMinutes { get; set; } = 5;
+
+    /// <summary>打卡同步/采集间隔（分钟）。</summary>
+    public int PullMinutes { get; set; } = 10;
+
+    /// <summary>探活超时（毫秒）。</summary>
+    public int ProbeTimeoutMs { get; set; } = 2500;
+
+    /// <summary>进入页面后自动开始定时探活。</summary>
+    public bool AutoRefresh { get; set; }
+
+    /// <summary>打卡正本所在的库（留空就用第一个填了连接串的 SQL Server 目标）。</summary>
+    public string ConnectionString { get; set; } = "";
+
+    public List<AttDevice> Devices { get; set; } = new()
+    {
+        new() { Ip = "192.168.50.93", Name = "生产一科", SourceId = "1", Location = "生产一科车间" },
+        new() { Ip = "192.168.50.111", Name = "前台考勤机", SourceId = "2", Location = "一楼前台" },
+        new() { Ip = "192.168.50.26", Name = "车间3楼", SourceId = "3", Location = "车间三楼" },
+        new() { Ip = "192.168.50.87", Name = "电子车间", SourceId = "4", Location = "电子车间" },
+        new() { Ip = "192.168.50.68", Name = "汽车零部件", SourceId = "5", Location = "汽车零部件车间" }
+    };
+}
+
+/// <summary>一台中控考勤机。</summary>
+public sealed class AttDevice
+{
+    public string Ip { get; set; } = "";
+    public string Name { get; set; } = "";
+    /// <summary>对应 timer_original_rec.source_id。</summary>
+    public string SourceId { get; set; } = "";
+    public int Port { get; set; } = 4370;
+    public string Location { get; set; } = "";
 }
 
 /// <summary>在线升级（GitHub Releases 或自定义 update.json 清单）。</summary>
