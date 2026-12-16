@@ -265,6 +265,9 @@ public partial class SettingsWindow : Window
         PullMinutesBox.Text = att.PullMinutes.ToString();
         ProbeTimeoutBox.Text = att.ProbeTimeoutMs.ToString();
         AttConnBox.Text = att.ConnectionString;
+        ShiftStartBox.Text = att.ShiftStart;
+        ShiftEndBox.Text = att.ShiftEnd;
+        GraceBox.Text = att.GraceMinutes.ToString();
 
         DeviceBox.Text = string.Join(Environment.NewLine, att.Devices.Select(d =>
             string.Join(",", d.Ip, d.Name, d.SourceId, d.Location)));
@@ -278,6 +281,14 @@ public partial class SettingsWindow : Window
         if (int.TryParse(PullMinutesBox.Text.Trim(), out var pull) && pull > 0) att.PullMinutes = pull;
         if (int.TryParse(ProbeTimeoutBox.Text.Trim(), out var ms) && ms >= 200) att.ProbeTimeoutMs = ms;
         att.ConnectionString = AttConnBox.Text.Trim();
+
+        var shiftStart = Services.AttendanceService.ParseClock(ShiftStartBox.Text, 8 * 60);
+        var shiftEnd = Services.AttendanceService.ParseClock(ShiftEndBox.Text, 17 * 60 + 30);
+        att.ShiftStart = $"{shiftStart / 60:00}:{shiftStart % 60:00}";
+        att.ShiftEnd = $"{shiftEnd / 60:00}:{shiftEnd % 60:00}";
+        ShiftStartBox.Text = att.ShiftStart;
+        ShiftEndBox.Text = att.ShiftEnd;
+        if (int.TryParse(GraceBox.Text.Trim(), out var grace) && grace >= 0 && grace <= 120) att.GraceMinutes = grace;
 
         var devices = new List<AttDevice>();
         foreach (var line in DeviceBox.Text.Replace("\r", "").Split('\n'))
