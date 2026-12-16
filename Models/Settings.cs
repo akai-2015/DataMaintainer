@@ -57,6 +57,12 @@ public sealed class AttendanceSettings
     /// <summary>迟到/早退宽容分钟数，卡在该范围内算正常。</summary>
     public int GraceMinutes { get; set; } = 5;
 
+    /// <summary>采集完成后自动处理打卡数据（生成考勤汇总）。</summary>
+    public bool AutoProcess { get; set; } = true;
+
+    /// <summary>自动处理时往前覆盖的天数（含当天）。</summary>
+    public int ProcessDays { get; set; } = 7;
+
     /// <summary>打卡正本所在的库（留空就用第一个填了连接串的 SQL Server 目标）。</summary>
     public string ConnectionString { get; set; } = "";
 
