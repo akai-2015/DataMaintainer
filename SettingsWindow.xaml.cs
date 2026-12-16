@@ -35,6 +35,8 @@ public partial class SettingsWindow : Window
         AutoUpdateCheck.IsChecked = _config.Update.CheckOnStartup;
         VersionText.Text = $"当前版本 v{UpdateService.VersionText}";
 
+        LoadAttendance();
+
         if (_config.Targets.Count == 0)
             _config.Targets.Add(new TargetConfig { Name = "新目标" });
 
@@ -202,6 +204,8 @@ public partial class SettingsWindow : Window
         _config.Update.Repository = UpdateSettings.DefaultRepository;
         _config.Update.CheckOnStartup = AutoUpdateCheck.IsChecked == true;
 
+        SaveAttendance();
+
         var noBackupDir = _config.Targets
             .Where(t => !t.IsAccess && !t.SkipBackup && string.IsNullOrWhiteSpace(t.BackupDirectory))
             .Select(t => "  · " + t.Name)
@@ -231,6 +235,49 @@ public partial class SettingsWindow : Window
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => DialogResult = false;
+
+    // ---------- 考勤与采集 ----------
+
+    private void LoadAttendance()
+    {
+        var att = _config.Attendance;
+        ProbeMinutesBox.Text = att.ProbeMinutes.ToString();
+        PullMinutesBox.Text = att.PullMinutes.ToString();
+        ProbeTimeoutBox.Text = att.ProbeTimeoutMs.ToString();
+        AttConnBox.Text = att.ConnectionString;
+
+        DeviceBox.Text = string.Join(Environment.NewLine, att.Devices.Select(d =>
+            string.Join(",", d.Ip, d.Name, d.SourceId, d.Location)));
+    }
+
+    private void SaveAttendance()
+    {
+        var att = _config.Attendance;
+        if (int.TryParse(ProbeMinutesBox.Text.Trim(), out var probe) && probe > 0) att.ProbeMinutes = probe;
+        if (int.TryParse(PullMinutesBox.Text.Trim(), out var pull) && pull > 0) att.PullMinutes = pull;
+        if (int.TryParse(ProbeTimeoutBox.Text.Trim(), out var ms) && ms >= 200) att.ProbeTimeoutMs = ms;
+        att.ConnectionString = AttConnBox.Text.Trim();
+
+        var devices = new List<AttDevice>();
+        foreach (var line in DeviceBox.Text.Replace("\r", "").Split('\n'))
+        {
+            var raw = line.Trim();
+            if (raw.Length == 0 || raw.StartsWith("#")) continue;
+
+            var parts = raw.Split(',').Select(p => p.Trim()).ToArray();
+            var ip = parts[0];
+            if (ip.Length == 0) continue;
+
+            devices.Add(new AttDevice
+            {
+                Ip = ip,
+                Name = parts.Length > 1 && parts[1].Length > 0 ? parts[1] : ip,
+                SourceId = parts.Length > 2 && parts[2].Length > 0 ? parts[2] : (devices.Count + 1).ToString(),
+                Location = parts.Length > 3 ? parts[3] : ""
+            });
+        }
+        att.Devices = devices.Count > 0 ? devices : att.Devices;
+    }
 }
 
 /// <summary>语句列表里的一行。</summary>
