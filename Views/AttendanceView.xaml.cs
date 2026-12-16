@@ -85,9 +85,18 @@ public partial class AttendanceView : UserControl
         var a = _config.Attendance;
         AutoCheck.IsChecked = a.AutoRefresh;
         ProbeHint.Text = $"检测间隔 {a.ProbeMinutes} 分钟";
-        ScheduleText.Text = a.AutoRefresh
-            ? $"定时任务：检测 {a.ProbeMinutes}′ / 采集 {a.PullMinutes}′"
-            : "定时未启用";
+        var times = CollectSchedule.Normalize(a.CollectTimes);
+        if (a.AutoRefresh)
+        {
+            var next = CollectSchedule.Next(DateTime.Now, times);
+            ScheduleText.Text = $"定时采集：每日 {times.Count} 次 · 下次 {next:HH:mm}";
+            ScheduleText.ToolTip = $"采集时间点：{CollectSchedule.Describe(times)}\n在「设置 → 考勤与采集」里改";
+        }
+        else
+        {
+            ScheduleText.Text = "定时未启用";
+            ScheduleText.ToolTip = null;
+        }
         if (a.AutoProcess)
             ScheduleText.Text += $"  ·  采集后处理 {Math.Clamp(a.ProcessDays, 1, 31)} 天";
         ScheduleText.Foreground = (Brush)FindResource(a.AutoRefresh ? "Success" : "TextMuted");

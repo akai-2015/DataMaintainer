@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using DataMaintainer.Models;
 using DataMaintainer.Services;
 using Microsoft.Win32;
@@ -262,6 +264,18 @@ public partial class SettingsWindow : Window
     {
         if (_current is not null) FlushIntoTarget(_current);
 
+        // 定时采集开着就必须满足时间点规则：≥4 个、相邻 ≥60 分钟，不合规不让存
+        if (AutoRefreshCheck.IsChecked == true && !ValidateTimes(out var timeMessage))
+        {
+            NavAttendance.IsChecked = true;
+            ShowPane("attendance");
+            MessageBox.Show("定时采集的时间点还不合规：\n\n" + timeMessage +
+                            "\n\n至少 4 个时间点、相邻两个至少隔 1 小时；加班一天有 6 次打卡，点太少会漏看。",
+                "时间点还没配好", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AddTimeButton.Focus();
+            return;
+        }
+
         if (int.TryParse(KeepBox.Text.Trim(), out var keep) && keep > 0) _config.KeepBackups = keep;
         if (int.TryParse(IntervalBox.Text.Trim(), out var interval) && interval > 0) _config.IntervalMinutes = interval;
         if (int.TryParse(TimeoutBox.Text.Trim(), out var timeout) && timeout > 0) _config.CommandTimeoutSeconds = timeout;
@@ -311,7 +325,6 @@ public partial class SettingsWindow : Window
         var att = _config.Attendance;
         AutoRefreshCheck.IsChecked = att.AutoRefresh;
         ProbeMinutesBox.Text = att.ProbeMinutes.ToString();
-        PullMinutesBox.Text = att.PullMinutes.ToString();
         ProbeTimeoutBox.Text = att.ProbeTimeoutMs.ToString();
         AttConnBox.Text = att.ConnectionString;
         ShiftStartBox.Text = att.ShiftStart;
@@ -319,6 +332,10 @@ public partial class SettingsWindow : Window
         GraceBox.Text = att.GraceMinutes.ToString();
         AutoProcessCheck.IsChecked = att.AutoProcess;
         ProcessDaysBox.Text = att.ProcessDays.ToString();
+
+        _collectTimes = CollectSchedule.Normalize(att.CollectTimes);
+        if (_collectTimes.Count == 0) _collectTimes = CollectSchedule.Normalize(CollectSchedule.Default);
+        RenderTimes();
 
         DeviceBox.Text = string.Join(Environment.NewLine, att.Devices.Select(d =>
             string.Join(",", d.Ip, d.Name, d.SourceId, d.Location)));
@@ -329,9 +346,9 @@ public partial class SettingsWindow : Window
         var att = _config.Attendance;
         att.AutoRefresh = AutoRefreshCheck.IsChecked == true;
         if (int.TryParse(ProbeMinutesBox.Text.Trim(), out var probe) && probe > 0) att.ProbeMinutes = probe;
-        if (int.TryParse(PullMinutesBox.Text.Trim(), out var pull) && pull > 0) att.PullMinutes = pull;
         if (int.TryParse(ProbeTimeoutBox.Text.Trim(), out var ms) && ms >= 200) att.ProbeTimeoutMs = ms;
         att.ConnectionString = AttConnBox.Text.Trim();
+        att.CollectTimes = CollectSchedule.Normalize(_collectTimes);
 
         var shiftStart = Services.AttendanceService.ParseClock(ShiftStartBox.Text, 8 * 60);
         var shiftEnd = Services.AttendanceService.ParseClock(ShiftEndBox.Text, 17 * 60 + 30);
@@ -362,6 +379,154 @@ public partial class SettingsWindow : Window
             });
         }
         att.Devices = devices.Count > 0 ? devices : att.Devices;
+    }
+
+    // ---------- 定时采集时间点 ----------
+
+    private List<string> _collectTimes = new();
+
+    private void RenderTimes()
+    {
+        _collectTimes = CollectSchedule.Normalize(_collectTimes);
+        TimeChips.Children.Clear();
+
+        foreach (var t in _collectTimes)
+        {
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = (Brush)FindResource("AccentSoft"),
+                BorderBrush = (Brush)FindResource("Border"),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 5, 6, 5),
+                Margin = new Thickness(0, 0, 8, 8),
+                Tag = t,
+                ToolTip = "点右侧 × 删掉这个时间点"
+            };
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(new TextBlock
+            {
+                Text = t,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 13,
+                Foreground = (Brush)FindResource("Accent"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var close = new Border
+            {
+                Margin = new Thickness(9, 0, 0, 0),
+                Padding = new Thickness(4, 0, 4, 0),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                Child = new TextBlock
+                {
+                    Text = "×",
+                    FontSize = 14,
+                    Foreground = (Brush)FindResource("TextMuted"),
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            close.MouseLeftButtonUp += RemoveTime_Click;
+            row.Children.Add(close);
+
+            chip.Child = row;
+            TimeChips.Children.Add(chip);
+        }
+
+        if (_collectTimes.Count == 0)
+            TimeChips.Children.Add(new TextBlock
+            {
+                Text = "还没有时间点，下面加一个，或点「套用推荐 4 次」。",
+                Style = (Style)FindResource("Hint")
+            });
+
+        ValidateTimes(out _);
+    }
+
+    /// <summary>按规则校验并刷新提示文字；返回是否合规。</summary>
+    private bool ValidateTimes(out string message)
+    {
+        var times = CollectSchedule.Normalize(_collectTimes);
+        var (ok, msg) = CollectSchedule.Validate(times);
+        message = msg;
+
+        TimeCountText.Text = ok
+            ? $"{times.Count} 个 · 合规"
+            : $"{times.Count} 个 / 至少 {CollectSchedule.MinPoints} 个";
+
+        if (ok)
+        {
+            var next = CollectSchedule.Next(DateTime.Now, times);
+            TimeRuleText.Text = $"合规：{times.Count} 个时间点，相邻间隔都 ≥ {CollectSchedule.MinGapMinutes} 分钟。下次 {next:HH:mm} 自动采集。";
+        }
+        else
+        {
+            TimeRuleText.Text = msg;
+        }
+        TimeRuleText.Foreground = (Brush)FindResource(ok ? "TextMuted" : "Danger");
+        return ok;
+    }
+
+    private void NewTimeBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (NewTimePlaceholder is null) return;
+        NewTimePlaceholder.Visibility = string.IsNullOrEmpty(NewTimeBox.Text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void AddTime_Click(object sender, RoutedEventArgs e)
+    {
+        var raw = NewTimeBox.Text.Trim();
+        if (raw.Length == 0)
+        {
+            TimeRuleText.Foreground = (Brush)FindResource("Danger");
+            TimeRuleText.Text = "先在左边填一个时间，例如 18:30。";
+            NewTimeBox.Focus();
+            return;
+        }
+
+        if (CollectSchedule.Parse(raw) is not { } minutes)
+        {
+            TimeRuleText.Foreground = (Brush)FindResource("Danger");
+            TimeRuleText.Text = $"「{raw}」不像时间，写成 18:30 或 1830 都行。";
+            NewTimeBox.SelectAll();
+            NewTimeBox.Focus();
+            return;
+        }
+
+        var t = CollectSchedule.Format(minutes);
+        if (_collectTimes.Contains(t))
+        {
+            TimeRuleText.Foreground = (Brush)FindResource("Danger");
+            TimeRuleText.Text = $"{t} 已经在清单里了。";
+            NewTimeBox.SelectAll();
+            NewTimeBox.Focus();
+            return;
+        }
+
+        _collectTimes.Add(t);
+        NewTimeBox.Text = "";
+        RenderTimes();
+        NewTimeBox.Focus();
+    }
+
+    private void SuggestTime_Click(object sender, RoutedEventArgs e)
+    {
+        _collectTimes = CollectSchedule.Normalize(CollectSchedule.Default);
+        RenderTimes();
+    }
+
+    private void RemoveTime_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string t })
+        {
+            _collectTimes.Remove(t);
+            RenderTimes();
+        }
+        e.Handled = true;
     }
 
     // ---------- 接口与网页 ----------

@@ -95,8 +95,14 @@ public sealed class AttendanceSettings
     /// <summary>设备探活间隔（分钟）。</summary>
     public int ProbeMinutes { get; set; } = 5;
 
-    /// <summary>打卡同步/采集间隔（分钟）。</summary>
+    /// <summary>旧版「采集间隔（分钟）」，已由 CollectTimes 时间点取代，只为兼容老配置保留。</summary>
     public int PullMinutes { get; set; } = 10;
+
+    /// <summary>
+    /// 定时采集的时间点（HH:mm，一天里的几个固定时刻）。规则：至少 4 个、相邻间隔 ≥ 60 分钟。
+    /// 空表示没配过，读取配置时会补成默认值。
+    /// </summary>
+    public List<string> CollectTimes { get; set; } = new() { "08:20", "12:10", "17:40", "21:40" };
 
     /// <summary>探活超时（毫秒）。</summary>
     public int ProbeTimeoutMs { get; set; } = 2500;

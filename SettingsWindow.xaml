@@ -279,22 +279,60 @@
                     <StackPanel Margin="0,0,6,0">
                         <TextBlock Text="考勤与采集" Style="{StaticResource H2}" />
                         <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,14"
-                                   Text="定时在后台跑：勾上「启用定时采集」后，切到任何页面都会按间隔检测设备、统计打卡。" />
+                                   Text="定时在后台跑：勾上「启用定时采集」后，切到任何页面都会到自己定的时间点去采一轮，顺便探活。" />
 
                         <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
                             <StackPanel>
-                                <CheckBox x:Name="AutoRefreshCheck" Content="启用定时采集（后台按间隔自动检测设备、统计打卡）"
+                                <CheckBox x:Name="AutoRefreshCheck" Content="启用定时采集（后台按时间点自动采集、顺便检测设备）"
                                           VerticalAlignment="Center" Margin="0,0,0,4" />
-                                <TextBlock Text="开启后左侧导航底部会显示定时状态；关掉就只在手动点「检测」「采集」时执行。"
-                                           Style="{StaticResource Hint}" Margin="0,0,0,14" />
+                                <TextBlock Text="开启后左侧导航底部会显示「下次几点采」；关掉就只在手动点「检测」「采集」时执行。"
+                                           Style="{StaticResource Hint}" />
+                            </StackPanel>
+                        </Border>
 
-                                <WrapPanel Margin="0,0,0,12">
+                        <!-- 每天采集的时间点：自定义、至少 4 个、相邻至少隔 1 小时 -->
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,6">
+                                    <TextBlock Text="每天采集的时间点" Style="{StaticResource FieldLabel}"
+                                               VerticalAlignment="Center" />
+                                    <Border HorizontalAlignment="Right" CornerRadius="9" Padding="9,3"
+                                            Background="{StaticResource AccentSoft}">
+                                        <TextBlock x:Name="TimeCountText" FontSize="11.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Accent}" />
+                                    </Border>
+                                </Grid>
+                                <TextBlock Text="加班一天会有 6 次打卡，建议在上班后、午休、下班后、加班结束各卡一个点：至少 4 个，相邻两个至少隔 1 小时。"
+                                           Style="{StaticResource Hint}" Margin="0,0,0,12" />
+
+                                <WrapPanel x:Name="TimeChips" />
+
+                                <WrapPanel Margin="0,12,0,0">
+                                    <TextBlock Text="新增时间" Style="{StaticResource FieldLabel}" Margin="0,0,8,0"
+                                               VerticalAlignment="Center" />
+                                    <Grid Margin="0,0,8,0">
+                                        <TextBox x:Name="NewTimeBox" Width="88" TextAlignment="Center"
+                                                 TextChanged="NewTimeBox_TextChanged"
+                                                 ToolTip="HH:mm，例如 18:30；写 1830 也认" />
+                                        <TextBlock x:Name="NewTimePlaceholder" Text="18:30" FontSize="12"
+                                                   Foreground="{StaticResource TextSoft}" IsHitTestVisible="False"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <Button x:Name="AddTimeButton" Content="添加时间" Style="{StaticResource Primary}"
+                                            Margin="0,0,8,0" Click="AddTime_Click" />
+                                    <Button x:Name="SuggestTimeButton" Content="套用推荐 4 次" Style="{StaticResource Ghost}"
+                                            Click="SuggestTime_Click" />
+                                </WrapPanel>
+
+                                <TextBlock x:Name="TimeRuleText" Style="{StaticResource Hint}" Margin="0,10,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
+                            <StackPanel>
+                                <WrapPanel Margin="0,0,0,14">
                                     <TextBlock Text="检测间隔" Style="{StaticResource RowLabel}" />
                                     <TextBox x:Name="ProbeMinutesBox" Width="64" TextAlignment="Center" Margin="0,0,6,0" />
-                                    <TextBlock Text="分钟" Style="{StaticResource FieldLabel}" Margin="0,0,28,0" />
-
-                                    <TextBlock Text="采集间隔" Style="{StaticResource RowLabel}" />
-                                    <TextBox x:Name="PullMinutesBox" Width="64" TextAlignment="Center" Margin="0,0,6,0" />
                                     <TextBlock Text="分钟" Style="{StaticResource FieldLabel}" Margin="0,0,28,0" />
 
                                     <TextBlock Text="探活超时" Style="{StaticResource RowLabel}" />

@@ -17,12 +17,15 @@ public partial class MainWindow : Window
     private readonly RunnerService _runner;
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) };
 
-    /// <summary>考勤全局定时：每分钟检查一次是否到点（切到任何页面都照常跑）。</summary>
-    private readonly DispatcherTimer _attTimer = new() { Interval = TimeSpan.FromMinutes(1) };
-    private int _attMinutes;
+    /// <summary>考勤全局定时：每 20 秒检查一次是否到点（切到任何页面都照常跑）。</summary>
+    private readonly DispatcherTimer _attTimer = new() { Interval = TimeSpan.FromSeconds(20) };
     private bool _attBusy;
     private DateTime? _lastProbeAt;
     private DateTime? _lastCollectAt;
+
+    /// <summary>已经跑过的时间点（yyyyMMddHH:mm），防止同一个点重复采。</summary>
+    private readonly HashSet<string> _doneSlots = new();
+    private string _slotsDay = "";
 
     private TargetConfig? _current;
     private bool _loading;
@@ -86,9 +89,9 @@ public partial class MainWindow : Window
         _attTimer.Tick += AttTimer_Tick;
         UpdateAttendanceScheduleHint();
 
-        // 定时采集开着就先跑一次，不用等第一个整分钟
+        // 定时采集开着：先探一次活把在线数填上；采集只按时间点走，启动时不额外采
         if (_config.Attendance.AutoRefresh)
-            Dispatcher.BeginInvoke(new Action(async () => await RunScheduledCollectAsync()), DispatcherPriority.ApplicationIdle);
+            Dispatcher.BeginInvoke(new Action(async () => await RunScheduledProbeAsync()), DispatcherPriority.ApplicationIdle);
         _web.CollectAsync = McpCollectAsync;
 
         Closing += (_, _) =>
@@ -632,15 +635,19 @@ public partial class MainWindow : Window
         var a = _config.Attendance;
         if (a.AutoRefresh)
         {
+            var times = CollectSchedule.Normalize(a.CollectTimes);
             _attTimer.Start();
             NavScheduleDot.Fill = new SolidColorBrush(Color.FromRgb(0x3F, 0x8C, 0xFF));
-            NavScheduleText.Text = $"定时采集 · 检测 {a.ProbeMinutes}′ / 采集 {a.PullMinutes}′";
+            var next = CollectSchedule.Next(DateTime.Now, times);
+            NavScheduleText.Text = $"定时采集 · 每日 {times.Count} 次 · 下次 {next:HH:mm}";
+            NavScheduleText.ToolTip = $"采集时间点：{CollectSchedule.Describe(times)}\n检测间隔 {a.ProbeMinutes} 分钟（只探活，不采集）";
         }
         else
         {
             _attTimer.Stop();
             NavScheduleDot.Fill = new SolidColorBrush(Color.FromRgb(0x39, 0x4B, 0x63));
             NavScheduleText.Text = "定时任务未启用";
+            NavScheduleText.ToolTip = null;
         }
     }
 
@@ -650,20 +657,30 @@ public partial class MainWindow : Window
         var a = _config.Attendance;
         if (!a.AutoRefresh) return;
 
-        _attMinutes++;
-
         var now = DateTime.Now;
-        var probeDue = _lastProbeAt is null || (now - _lastProbeAt.Value).TotalMinutes >= Math.Max(1, a.ProbeMinutes);
-        var collectDue = _lastCollectAt is null || (now - _lastCollectAt.Value).TotalMinutes >= Math.Max(1, a.PullMinutes);
+        var times = CollectSchedule.Normalize(a.CollectTimes);
+        if (times.Count == 0) return;
 
-        if (collectDue)
+        // 跨天就把「今天跑过哪些点」清空
+        var dayKey = now.ToString("yyyyMMdd");
+        if (_slotsDay != dayKey)
         {
-            await RunScheduledCollectAsync();
+            _doneSlots.Clear();
+            _slotsDay = dayKey;
         }
-        else if (probeDue)
+
+        // 到点就采（错过 30 分钟内还会补一次，程序刚开起来也能补上）
+        var due = CollectSchedule.Due(now, times, _doneSlots);
+        if (due is { } slot)
         {
-            await RunScheduledProbeAsync();
+            _doneSlots.Add(CollectSchedule.Key(slot.At, slot.Label));
+            await RunScheduledCollectAsync(slot.Label);
+            return;
         }
+
+        // 探活按分钟间隔走，只为了导航上的在线数，不读库
+        var probeDue = _lastProbeAt is null || (now - _lastProbeAt.Value).TotalMinutes >= Math.Max(1, a.ProbeMinutes);
+        if (probeDue) await RunScheduledProbeAsync();
     }
 
     private async Task RunScheduledProbeAsync()
@@ -685,26 +702,30 @@ public partial class MainWindow : Window
         finally
         {
             _attBusy = false;
+            UpdateAttendanceScheduleHint();
         }
     }
 
-    private async Task RunScheduledCollectAsync()
+    private async Task RunScheduledCollectAsync(string? slot = null)
     {
         _attBusy = true;
         try
         {
-            var outcome = await AttendanceService.CollectOnceAsync(_config, "采集(定时)", CancellationToken.None);
+            var outcome = await AttendanceService.CollectOnceAsync(_config, slot is null ? "采集(定时)" : $"采集(定时 {slot})",
+                CancellationToken.None);
             _lastCollectAt = DateTime.Now;
             _lastProbeAt = DateTime.Now;
 
             var online = outcome.Probes.Count(x => x.Online);
             UpdateAttendanceBadge(online, outcome.Probes.Count);
             AttendancePane.OnExternalRun("采集", outcome.Run.Message);
-            _log.Write("[考勤] 定时采集：" + outcome.Run.Message);
+            _log.Write($"[考勤] 定时采集{(slot is null ? "" : $" {slot}")}：" + outcome.Run.Message);
 
             // 定时也弹一次逐台条数（可在「设置 → 考勤与采集」关掉）
             if (_config.Attendance.ShowCollectPopup && _config.Attendance.PopupOnScheduledToo)
                 AttendancePane.ShowCollectResult(outcome, scheduled: true);
+            else
+                UpdateAttendanceScheduleHint();
         }
         catch (Exception ex)
         {
@@ -713,6 +734,7 @@ public partial class MainWindow : Window
         finally
         {
             _attBusy = false;
+            UpdateAttendanceScheduleHint();
         }
     }
 

@@ -98,6 +98,29 @@ public static class ConfigService
         if (cfg.Attendance.PullMinutes <= 0) cfg.Attendance.PullMinutes = 10;
         if (cfg.Attendance.ProbeTimeoutMs <= 0) cfg.Attendance.ProbeTimeoutMs = 2500;
 
+        // 定时采集时间点：清洗 + 补足默认。老配置只有「采集间隔」没有时间点，这里补成默认 4 个再按规则洗一次。
+        var times = CollectSchedule.Normalize(cfg.Attendance.CollectTimes);
+        if (times.Count == 0) times = CollectSchedule.Normalize(CollectSchedule.Default);
+        while (times.Count < CollectSchedule.MinPoints)
+        {
+            // 少了就往默认值里找还能放进去的（保持间隔 ≥ 60 分钟），实在放不下就整组用默认
+            var added = false;
+            foreach (var d in CollectSchedule.Default)
+            {
+                var candidate = CollectSchedule.Normalize(times.Append(d));
+                if (candidate.Count > times.Count && CollectSchedule.Validate(candidate).Ok)
+                {
+                    times = candidate;
+                    added = true;
+                    break;
+                }
+            }
+            if (!added) { times = CollectSchedule.Normalize(CollectSchedule.Default); break; }
+        }
+        // 手改配置把间隔改乱了也不让规则破掉，直接回默认
+        if (!CollectSchedule.Validate(times).Ok) times = CollectSchedule.Normalize(CollectSchedule.Default);
+        cfg.Attendance.CollectTimes = times;
+
         foreach (var t in cfg.Targets)
         {
             t.Tasks ??= new List<MaintenanceTask>();

@@ -610,6 +610,7 @@ public static class AttendanceService
             return new CollectOutcome { Probes = probes, Run = failed, DbOk = false, DbError = ex.Message };
         }
 
+        // 先当兜底：逐台统计失败也有一条记录
         var run = new RunRow
         {
             At = DateTime.Now.ToString("MM-dd HH:mm:ss"),
@@ -620,7 +621,6 @@ public static class AttendanceService
             Ok = online > 0,
             Message = $"在线 {online}/{probes.Count}；打卡正本近 7 天 {week:N0} 条，无需搬运"
         };
-        AppendRun(run);
 
         List<DeviceCountRow> devices;
         try
@@ -638,12 +638,14 @@ public static class AttendanceService
                 Ok = online > 0,
                 Message = $"在线 {online}/{probes.Count}；今日各机合计 {todaySum:N0} 条（本次新增 {added:N0}）；近 7 天 {week:N0} 条"
             };
-            AppendRun(run);
         }
         catch
         {
             devices = new List<DeviceCountRow>();
         }
+
+        // 一次采集只写一条记录（以前先写占位再写结果，日志里会重复两条）
+        AppendRun(run);
 
         return new CollectOutcome
         {
