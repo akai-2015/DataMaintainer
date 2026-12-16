@@ -144,5 +144,49 @@
   "Update": {
     "Repository": "akai-2015/DataMaintainer",
     "CheckOnStartup": true
+  },
+  "Attendance": {
+    "ProbeMinutes": 5,
+    "PullMinutes": 10,
+    "ProbeTimeoutMs": 2500,
+    "AutoRefresh": false,
+    "ConnectionString": "",
+    "Devices": [
+      {
+        "Ip": "192.168.50.93",
+        "Name": "生产一科",
+        "SourceId": "1",
+        "Port": 4370,
+        "Location": "生产一科车间"
+      },
+      {
+        "Ip": "192.168.50.111",
+        "Name": "前台考勤机",
+        "SourceId": "2",
+        "Port": 4370,
+        "Location": "一楼前台"
+      },
+      {
+        "Ip": "192.168.50.26",
+        "Name": "车间3楼",
+        "SourceId": "3",
+        "Port": 4370,
+        "Location": "车间三楼"
+      },
+      {
+        "Ip": "192.168.50.87",
+        "Name": "电子车间",
+        "SourceId": "4",
+        "Port": 4370,
+        "Location": "电子车间"
+      },
+      {
+        "Ip": "192.168.50.68",
+        "Name": "汽车零部件",
+        "SourceId": "5",
+        "Port": 4370,
+        "Location": "汽车零部件车间"
+      }
+    ]
   }
 }
