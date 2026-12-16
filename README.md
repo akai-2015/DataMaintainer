@@ -153,7 +153,11 @@ UPDATE [Ledger] SET [Exported] = True WHERE [ExportDate] < '{YESTERDAY}'
 - 备份文件命名：`库名_20261215_174548_255.bak` / `ledger_20261215_174548_255.mdb`（秒 + 毫秒，避免重名）。
 - 保留 5 份即最多 5 次运行的历史，第 6 次运行会删掉最旧的一份。
 - Access 的备份在本地目录，程序自己按数量删。
-- **SQL Server 的备份在服务器上**，本地删不到，程序会连到服务器读备份文件头里的真实完成时间（`RESTORE HEADERONLY`），再用 `master.dbo.xp_delete_file` 从最旧的一份开始删，一次一份，删到只剩 5 份为止。所以目标里的「备份到」必须填**服务器本机路径**（例如 `D:\DataMaintainerBackup\ihr_db`），填本机路径会备份失败。
+- **SQL Server 的备份在服务器上**，本地删不到，程序会连到服务器读备份文件头里的真实完成时间（`RESTORE HEADERONLY`），再用 `master.dbo.xp_delete_file` 从最旧的一份开始删，一次一份，删到只剩 5 份为止。
+- 「备份到」怎么填（1.5.0 起更省心）：
+  - **留空**：程序自动问服务器要默认备份目录（`InstanceDefaultBackupPath`，取不到再查注册表 `BackupDirectory`），例如 `C:\Program Files\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQL\Backup`，然后在那里备份。
+  - **填了本机路径**：程序先用 `xp_fileexist` 问服务器「你看得到这个目录吗」，看不到就自动改用服务器默认目录，日志里会写一行，不再直接失败。
+  - **填服务器端路径**（推荐，便于找文件）：例如 `D:\DataMaintainerBackup\ihr_db`，服务器上不存在这个目录时仍会退回默认目录。
 - 恢复 SQL Server：`RESTORE DATABASE [YourDb] FROM DISK = N'...bak' WITH REPLACE`。
 - 恢复 Access：关掉程序，把对应 `.mdb` 快照复制回原路径覆盖即可。
 
@@ -200,7 +204,7 @@ dotnet publish DataMaintainer.csproj -c Release -r win-x64 --self-contained true
 
 ## 9. 上传 GitHub 与发布新版本
 
-仓库已建好并已设为 **Public**：<https://github.com/akai-2015/DataMaintainer>，当前已发布 `v1.4.0`（含 win-x64 / win-x86 两个 zip 附件）。二进制文件（Assets 图标）和 60MB 的包没法用命令行代传，用下面两个脚本一趟搞定。Token 在 GitHub → Settings → Developer settings → Personal access tokens 生成，勾 `repo` 权限即可。
+仓库已建好并已设为 **Public**：<https://github.com/akai-2015/DataMaintainer>，当前已发布 `v1.5.0`（含 win-x64 / win-x86 两个 zip 附件）。二进制文件（Assets 图标）和 60MB 的包没法用命令行代传，用下面两个脚本一趟搞定。Token 在 GitHub → Settings → Developer settings → Personal access tokens 生成，勾 `repo` 权限即可。
 
 ```powershell
 # ① 首次把本地源码推到 GitHub（含 Assets）
@@ -235,6 +239,13 @@ DataMaintainer/
 
 ## 11. 版本变更
 
+**1.5.0（2026-12-16）**
+- 修掉「备份失败，本次修改已中止：无法打开备份设备 … 操作系统错误 3」：SQL Server 的备份是**服务器**在写文件，之前的默认目录落在了本机程序目录下，服务器看不到。
+- 「备份到」留空时改为自动取服务器默认备份目录（`InstanceDefaultBackupPath` → 注册表 `BackupDirectory`），并在日志里写明最终用的服务器路径。
+- 「备份到」填成本机路径时，先用 `xp_fileexist` 探测服务器是否可见，看不到就自动改用服务器默认目录，不再直接失败（日志会写一行说明）。
+- 备份真失败时（3201/5120）给出可操作提示：去设置里填服务器端路径，或清空让程序自动选目录。
+- 保存设置时，若还有 SQL 目标没填「备份到」，会弹一次提示说明上面的规则。
+
 **1.4.0（2026-12-16）**
 - 升级改成**一键**：主界面「升 级」按钮直接查 GitHub → 下载 → 替换 → 重启；设置里删掉了「GitHub 仓库 / Token / 自定义清单」三项，升级源内置，不用填任何东西。
 - 设置窗口的「授权码与升级」现在只剩「默认授权码」「启动时自动检查更新」和版本号。
@@ -253,4 +264,5 @@ DataMaintainer/
 **1.1.0**
 - 授权码移到「设置」、新增检查更新 / 自动升级 / GitHub 仓库配置。
 - 界面收成「删除」「替换」两个按钮，SQL 全部收进设置。
+
 

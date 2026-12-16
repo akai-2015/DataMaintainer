@@ -26,6 +26,64 @@ public static class BackupService
         return dir;
     }
 
+    /// <summary>
+    /// SQL Server 目标的备份目录：本机路径服务器写不了，所以「备份到」留空时
+    /// 去问服务器自己的默认备份目录（InstanceDefaultBackupPath / 注册表 BackupDirectory）。
+    /// 都读不到就明确报错，提示去填服务器端路径。
+    /// </summary>
+    public static async Task<string> ResolveSqlServerDirectoryAsync(TargetConfig target, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(target.ConnectionString);
+        await conn.OpenAsync(ct);
+
+        var queries = new[]
+        {
+            "SELECT CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS nvarchar(4000))",
+            "DECLARE @p nvarchar(4000); EXEC master.dbo.xp_instance_regread " +
+            "N'HKEY_LOCAL_MACHINE', N'Software\\Microsoft\\MSSQLServer\\MSSQLServer', N'BackupDirectory', @p OUTPUT; " +
+            "SELECT @p"
+        };
+
+        foreach (var sql in queries)
+        {
+            try
+            {
+                await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+                var value = await cmd.ExecuteScalarAsync(ct) as string;
+                if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
+            }
+            catch
+            {
+                // 这条读不到就试下一条
+            }
+        }
+
+        throw new InvalidOperationException(
+            "SQL Server 目标的「备份到」是空的，而且读不到服务器的默认备份目录。\n" +
+            "请在「设置… → 备份到」里填一个服务器自己能写的路径，例如 D:\\DataMaintainerBackup\\库名（不能填本机路径）。");
+    }
+
+    /// <summary>问服务器：这个目录在服务器那边存不存在（用来识破填成本机路径的情况）。查不到就当作可见，不拦。</summary>
+    public static async Task<bool> SqlServerCanSeeDirectoryAsync(TargetConfig target, string directory, CancellationToken ct)
+    {
+        try
+        {
+            await using var conn = new SqlConnection(target.ConnectionString);
+            await conn.OpenAsync(ct);
+            await using var cmd = new SqlCommand("DECLARE @r int; EXEC master.dbo.xp_fileexist @p, @r OUTPUT; SELECT @r", conn)
+            {
+                CommandTimeout = 60
+            };
+            cmd.Parameters.AddWithValue("@p", directory.TrimEnd('\\'));
+            var value = await cmd.ExecuteScalarAsync(ct);
+            return value != null && value != DBNull.Value && Convert.ToInt32(value) > 0;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
     /// <summary>SQL Server 全库备份（BACKUP DATABASE），返回备份文件路径。</summary>
     public static async Task<string> BackupSqlServerAsync(
         TargetConfig target,
@@ -50,7 +108,17 @@ public static class BackupService
         };
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = Math.Max(timeoutSeconds, 600) };
-        await cmd.ExecuteNonQueryAsync(ct);
+        try
+        {
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        catch (SqlException ex) when (ex.Number == 3201 || ex.Number == 5120)
+        {
+            throw new InvalidOperationException(
+                $"服务器写不了这个备份路径：\n{file}\n\n" +
+                "本机路径服务器是看不到的。请在「设置… → 备份到」填服务器端路径，例如 D:\\DataMaintainerBackup\\库名；" +
+                "或者清空它，让程序自动用服务器的默认备份目录。", ex);
+        }
 
         if (File.Exists(file))
             log($"备份文件：{file}（{new FileInfo(file).Length / 1024 / 1024} MB）");

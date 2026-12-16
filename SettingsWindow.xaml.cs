@@ -202,6 +202,20 @@ public partial class SettingsWindow : Window
         _config.Update.Repository = UpdateSettings.DefaultRepository;
         _config.Update.CheckOnStartup = AutoUpdateCheck.IsChecked == true;
 
+        var noBackupDir = _config.Targets
+            .Where(t => !t.IsAccess && !t.SkipBackup && string.IsNullOrWhiteSpace(t.BackupDirectory))
+            .Select(t => "  · " + t.Name)
+            .ToList();
+
+        if (noBackupDir.Count > 0)
+        {
+            MessageBox.Show(
+                "这些 SQL Server 目标没填「备份到」：\n\n" + string.Join("\n", noBackupDir) +
+                "\n\n程序会自动改用 SQL Server 自己的默认备份目录；读不到就备份失败、本次修改中止。" +
+                "本机路径服务器是写不了的，建议直接填服务器端路径，例如 D:\\DataMaintainerBackup\\库名。",
+                "备份目录提示", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
         try
         {
             ConfigService.CopyInto(_config, _original);

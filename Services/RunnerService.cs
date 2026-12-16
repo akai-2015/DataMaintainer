@@ -85,11 +85,28 @@ public sealed class RunnerService
 
             if (!target.SkipBackup)
             {
-                var dir = BackupService.ResolveDirectory(_config, target);
-                _log.Write($"备份中 → {dir}");
-
                 try
                 {
+                    string dir;
+                    if (!target.IsAccess && string.IsNullOrWhiteSpace(target.BackupDirectory))
+                    {
+                        dir = await BackupService.ResolveSqlServerDirectoryAsync(target, ct);
+                        _log.Write($"「备份到」没填，改用服务器默认备份目录 → {dir}");
+                    }
+                    else
+                    {
+                        dir = BackupService.ResolveDirectory(_config, target);
+                        _log.Write($"备份中 → {dir}");
+
+                        // SQL Server 是服务器自己在写文件：填了本机路径会报 3201，先问一下服务器能不能看到
+                        if (!target.IsAccess && !await BackupService.SqlServerCanSeeDirectoryAsync(target, dir, ct))
+                        {
+                            var fallback = await BackupService.ResolveSqlServerDirectoryAsync(target, ct);
+                            _log.Write($"服务器看不到这个目录（填的是本机路径），改用服务器默认备份目录 → {fallback}");
+                            dir = fallback;
+                        }
+                    }
+
                     if (target.IsAccess)
                     {
                         // 备份前把可能占用的连接释放掉（本程序不常驻连接，这里只是兜底）
@@ -137,10 +154,28 @@ public sealed class RunnerService
     /// <summary>只做备份，不执行任何修改。</summary>
     public async Task BackupOnlyAsync(TargetConfig target, CancellationToken ct)
     {
-        var dir = BackupService.ResolveDirectory(_config, target);
-        _log.Write($"[{target.Name}] 手动备份 → {dir}");
+        _log.Write($"[{target.Name}] 手动备份开始");
         try
         {
+            string dir;
+            if (!target.IsAccess && string.IsNullOrWhiteSpace(target.BackupDirectory))
+            {
+                dir = await BackupService.ResolveSqlServerDirectoryAsync(target, ct);
+                _log.Write($"「备份到」没填，改用服务器默认备份目录 → {dir}");
+            }
+            else
+            {
+                dir = BackupService.ResolveDirectory(_config, target);
+                _log.Write($"备份中 → {dir}");
+
+                if (!target.IsAccess && !await BackupService.SqlServerCanSeeDirectoryAsync(target, dir, ct))
+                {
+                    var fallback = await BackupService.ResolveSqlServerDirectoryAsync(target, ct);
+                    _log.Write($"服务器看不到这个目录（填的是本机路径），改用服务器默认备份目录 → {fallback}");
+                    dir = fallback;
+                }
+            }
+
             if (target.IsAccess)
             {
                 var file = BackupService.BackupAccess(target, dir);
