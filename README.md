@@ -26,14 +26,14 @@ Access 引擎下载：<https://www.microsoft.com/download/details.aspx?id=54920>
 
 ## 2.1 第一次使用（安装包里的配置是空白的）
 
-发布包里的 `config.json` 是**空白模板**：目标名、5 张表的清空语句、替换授权码的语句、保留 5 份、定时间隔都已预设，但**连接信息一个都没填**。第一次打开按下面三步走：
+发布包里**不带 `config.json`**（只带 `config.sample.json`）：第一次启动会自动生成一份空白配置，目标名、5 张表的清空语句、替换授权码的语句、保留 5 份、定时间隔都已预设，但**连接信息一个都没填**。这样做的好处是升级时不会覆盖你已经填好的配置。第一次打开按下面三步走：
 
 1. 点「设置…」→ 选中目标 → 类型选 `SqlServer`，在「连接串」里填自己的，例如
    `Server=服务器IP;Database=库名;User Id=账号;Password=密码;TrustServerCertificate=True;Encrypt=False`
 2. 切到 Access 目标 → 点「浏览…」选 `.mdb`/`.accdb` 文件；数据库设了密码就在「密码」填；「备份到」留空即用程序目录下的 `Backups\目标名`。
 3. 点「测试连接」通过后点「保存」，回主界面点「删除」「替换」即可。
 
-> SQL Server 目标若要备份，`备份到` 必须填**服务器端**可写路径（如 `D:\DataMaintainerBackup\库名`），本机路径服务器写不了。
+> SQL Server 目标的「备份到」**可以留空**：程序会自动用服务器自己的默认备份目录（例如 `C:\Program Files\Microsoft SQL Server\MSSQL16.MSSQLSERVER\MSSQL\Backup`）。想自己指定就填服务器端路径（如 `D:\DataMaintainerBackup\库名`），填成本机路径也没关系，程序探测到服务器看不到会自动退回默认目录。
 
 ## 3. 界面用法
 
@@ -240,7 +240,7 @@ DataMaintainer/
 ## 11. 版本变更
 
 **1.5.1（2026-12-16）**
-- 修掉升级时把**用户已填好的 `config.json` 覆盖成空白模板**的问题：升级脚本解压前先把现有 `config.json` 备份到临时目录，解压后原样还原，日志里会写「已恢复原有 config.json（升级不动配置）」。首次安装（没有 config.json）才保留包里的空白模板。
+- 修掉升级时把**用户已填好的 `config.json` 覆盖成空白模板**的问题：发布包不再内含 `config.json`（只带 `config.sample.json`，第一次启动自动生成空白配置），升级解压自然不会动你的配置；升级脚本另外再加一道保险——解压前备份现有 `config.json`、解压后原样还原。
 
 **1.5.0（2026-12-16）**
 - 修掉「备份失败，本次修改已中止：无法打开备份设备 … 操作系统错误 3」：SQL Server 的备份是**服务器**在写文件，之前的默认目录落在了本机程序目录下，服务器看不到。
