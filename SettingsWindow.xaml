@@ -298,6 +298,20 @@
 
                         <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,12,0,0">
                             <StackPanel>
+                                <CheckBox x:Name="AutoProcessCheck" Content="采集完成后自动处理打卡数据（生成考勤汇总）"
+                                          VerticalAlignment="Center" />
+                                <TextBlock Text="采集一跑完就按下面的天数重新折「人 × 日」：首次/末次打卡、工时、迟到早退，并把页面切到「考勤汇总」直接看。只读打卡正本，不写 HR 任何表。"
+                                           Style="{StaticResource Hint}" Margin="0,5,0,12" TextWrapping="Wrap" />
+                                <WrapPanel>
+                                    <TextBlock Text="处理天数" Style="{StaticResource RowLabel}" />
+                                    <TextBox x:Name="ProcessDaysBox" Width="64" TextAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBlock Text="天（含当天，往前推）" Style="{StaticResource FieldLabel}" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,12,0,0">
+                            <StackPanel>
                                 <TextBlock Text="考勤汇总口径" Style="{StaticResource FieldLabel}" />
                                 <TextBlock Text="打卡明细页切到「考勤汇总」时，按这里的班次时间判定迟到 / 早退 / 缺卡。"
                                            Style="{StaticResource Hint}" Margin="0,4,0,10" />
