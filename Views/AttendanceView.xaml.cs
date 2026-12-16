@@ -349,35 +349,46 @@ public partial class AttendanceView : UserControl
         }
     }
 
-    // ---------- 处理（对应 HR「打卡记录日常处理」） ----------
+    // ---------- 处理（对应 HR「打卡记录日常处理」，后台版） ----------
 
     private async void Process_Click(object sender, RoutedEventArgs e) => await ProcessAsync();
 
     /// <summary>
-    /// 「处理」= HR 客户端里的「打卡记录日常处理」：本工具只把那个窗口叫到最前（不代点任何按钮，
-    /// 那个 Delphi 界面没有 UIA/菜单，代点不可靠），然后拿我们算的人跟 HR 日台帐对账。
+    /// 「处理」= HR 客户端里的「打卡记录日常处理」（生成日台帐），但走后台：先按班次口径试算，
+    /// 弹窗给你看「谁缺、补成什么样」，确认后直接写 timer_list，**不用打开 HR 客户端**。
     /// </summary>
     public async Task ProcessAsync()
     {
         if (_config is null) return;
+        if (_busy) return;
 
-        var r = HrBridgeService.BringUpProcessWindow(_config);
-        PushStatus(r.Message);
-        _log?.Write("[处理] " + r.Message.Replace("\n", " "));
-
-        if (!r.Ok)
+        _busy = true;
+        SetBusyUi("正在按班次试算…");
+        PushStatus("正在按班次试算今天的考勤…");
+        try
         {
-            MessageBox.Show(r.Message, "处理", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
+            var day = DateTime.Today.ToString("yyyyMMdd");
+            var plan = await HrProcessService.PreviewAsync(_config, day, includeExisting: true, CancellationToken.None);
+            _log?.Write("[处理] " + plan.Summary);
 
-        var rec = await HrBridgeService.ReconcileAsync(_config, DateTime.Today.ToString("yyyyMMdd"),
-            CancellationToken.None);
-        var win = new HrProcessWindow(_config, rec);
-        var owner = Window.GetWindow(this);
-        if (owner is { IsLoaded: true }) win.Owner = owner;
-        win.ShowDialog();
-        PushStatus("对账：" + rec.Summary);
+            var win = new HrProcessWindow(_config, plan, s => _log?.Write(s));
+            var owner = Window.GetWindow(this);
+            if (owner is { IsLoaded: true }) win.Owner = owner;
+            win.ShowDialog();
+
+            PushStatus(plan.Error != "" ? plan.Error : plan.Summary);
+            await ReloadCurrentAsync();
+        }
+        catch (Exception ex)
+        {
+            _log?.Write("[处理] 失败：" + ex.Message);
+            MessageBox.Show("试算失败：" + ex.Message, "处理", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _busy = false;
+            SetBusyUi(null);
+        }
     }
 
     // ---------- 打卡明细 ----------

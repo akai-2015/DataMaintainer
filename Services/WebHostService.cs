@@ -155,6 +155,64 @@ public sealed class WebHostService
         }
     }
 
+    // ---------- MCP 调用日志 ----------
+
+    public sealed record McpCall(DateTime At, string Tool, string Args, long Ms, bool Ok, string Ip, string Result);
+
+    private readonly List<McpCall> _calls = new();
+    private static readonly object CallLock = new();
+
+    /// <summary>最近的 MCP 调用（新的在前）。</summary>
+    public IReadOnlyList<McpCall> RecentCalls(int take = 40)
+    {
+        lock (CallLock) return _calls.Skip(Math.Max(0, _calls.Count - take)).Reverse().ToList();
+    }
+
+    public int CallCount
+    {
+        get { lock (CallLock) return _calls.Count; }
+    }
+
+    private void RecordMcp(string tool, JsonObject? args, long ms, bool ok, string ip, string result)
+    {
+        var argText = args is null ? "" : args.ToJsonString();
+        if (argText.Length > 300) argText = argText[..300] + "…";
+        var resText = (result ?? "").Replace("\r", " ").Replace("\n", " ");
+        if (resText.Length > 300) resText = resText[..300] + "…";
+
+        var call = new McpCall(DateTime.Now, tool, argText, ms, ok, ip, resText);
+        lock (CallLock)
+        {
+            _calls.Add(call);
+            if (_calls.Count > 300) _calls.RemoveRange(0, _calls.Count - 300);
+        }
+
+        Log?.Write($"[MCP] {tool} {ms}ms {(ok ? "ok" : "err")} ip={ip}");
+
+        try
+        {
+            var dir = Path.Combine(AppContext.BaseDirectory, "logs");
+            Directory.CreateDirectory(dir);
+            var line = JsonSerializer.Serialize(new
+            {
+                at = call.At.ToString("yyyy-MM-dd HH:mm:ss"),
+                tool, args = argText, ms, ok, ip, result = resText
+            });
+            File.AppendAllText(Path.Combine(dir, "mcp-calls.jsonl"), line + Environment.NewLine);
+        }
+        catch
+        {
+            // 日志写不进去不影响调用
+        }
+    }
+
+    /// <summary>生成一个 MCP 访问口令（24 位，去掉容易混淆的符号）。</summary>
+    public static string NewToken()
+    {
+        var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(18);
+        return Convert.ToBase64String(bytes).Replace("+", "").Replace("/", "").Replace("=", "");
+    }
+
     private static string ResolveOtCs(AppConfig config)
     {
         if (!string.IsNullOrWhiteSpace(config.Web.OvertimeConnectionString))
@@ -222,9 +280,13 @@ public sealed class WebHostService
                 case "tools/call":
                     var name = p?["name"]?.GetValue<string>() ?? "";
                     var args = p?["arguments"] as JsonObject;
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "";
                     try
                     {
                         var text = await CallToolAsync(name, args ?? new JsonObject());
+                        sw.Stop();
+                        RecordMcp(name, args, sw.ElapsedMilliseconds, true, ip, text);
                         return Results.Json(RpcOk(id, new
                         {
                             content = new object[] { new { type = "text", text } },
@@ -233,6 +295,8 @@ public sealed class WebHostService
                     }
                     catch (Exception ex)
                     {
+                        sw.Stop();
+                        RecordMcp(name, args, sw.ElapsedMilliseconds, false, ip, "出错：" + ex.Message);
                         return Results.Json(RpcOk(id, new
                         {
                             content = new object[] { new { type = "text", text = "出错：" + ex.Message } },
@@ -449,6 +513,7 @@ public sealed class WebHostService
             return Results.Json(forms.Select(f => new
             {
                 f.Id, f.Code, f.DeptId, f.DeptName, f.Applicant, f.OtDate, f.StartTime, f.EndTime, f.Hours,
+                f.OtType, typeText = OvertimeService.TypeText(f.OtType), f.Meal,
                 f.Reason, f.Status, statusText = OvertimeService.StatusText(f.Status), f.CreatedBy,
                 createdAt = f.CreatedAt.ToString("MM-dd HH:mm"), f.ReviewedBy, f.ReviewNote,
                 items = f.Items.Select(i => new { i.EmpId, i.EmpName, i.Hours, i.Note })
@@ -490,6 +555,8 @@ public sealed class WebHostService
                 b["startTime"]?.ToString() ?? "",
                 b["endTime"]?.ToString() ?? "",
                 double.TryParse(b["hours"]?.ToString(), out var hrs) ? hrs : 0,
+                b["otType"]?.ToString() ?? "workday",
+                double.TryParse(b["meal"]?.ToString(), out var meal) ? meal : 0,
                 b["reason"]?.ToString() ?? "",
                 items, CancellationToken.None);
 

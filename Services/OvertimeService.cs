@@ -36,6 +36,10 @@ public static class OvertimeService
         public string StartTime { get; set; } = "";
         public string EndTime { get; set; } = "";
         public double Hours { get; set; }
+        /// <summary>workday / restday / holiday</summary>
+        public string OtType { get; set; } = "workday";
+        /// <summary>餐补金额（0 = 不申请）</summary>
+        public double Meal { get; set; }
         public string Reason { get; set; } = "";
         public string Status { get; set; } = "";
         public string CreatedBy { get; set; } = "";
@@ -114,6 +118,12 @@ public static class OvertimeService
             );
             if not exists (select 1 from sys.indexes where name='ix_dm_ot_item_form')
             create index ix_dm_ot_item_form on dm_ot_item(form_id);
+
+            -- 2.0 补字段：加班类型（workday 工作日 / restday 休息日 / holiday 节假日）、餐补金额
+            if col_length('dm_ot_form','ot_type') is null
+            alter table dm_ot_form add ot_type varchar(12) not null default 'workday';
+            if col_length('dm_ot_form','meal') is null
+            alter table dm_ot_form add meal decimal(8,2) not null default 0;
             """;
 
         await using var conn = new SqlConnection(cs);
@@ -299,7 +309,7 @@ public static class OvertimeService
         if (!string.IsNullOrWhiteSpace(status) && status != "all") where.Add("status = @st");
         var sql = "select top " + take +
                   " id, code, dept_id, dept_name, applicant, ot_date, start_time, end_time, hours, reason, status," +
-                  " created_by, created_at, reviewed_by, review_note" +
+                  " created_by, created_at, reviewed_by, review_note, ot_type, meal" +
                   " from dm_ot_form" +
                   (where.Count > 0 ? " where " + string.Join(" and ", where) : "") +
                   " order by id desc";
@@ -352,17 +362,30 @@ public static class OvertimeService
         CreatedBy = r.IsDBNull(11) ? "" : r.GetString(11).Trim(),
         CreatedAt = r.IsDBNull(12) ? DateTime.MinValue : r.GetDateTime(12),
         ReviewedBy = r.IsDBNull(13) ? "" : r.GetString(13),
-        ReviewNote = r.IsDBNull(14) ? "" : r.GetString(14)
+        ReviewNote = r.IsDBNull(14) ? "" : r.GetString(14),
+        OtType = r.IsDBNull(15) ? "workday" : r.GetString(15).Trim(),
+        Meal = r.IsDBNull(16) ? 0 : Convert.ToDouble(r.GetValue(16))
+    };
+
+    public static string TypeText(string s) => s switch
+    {
+        "workday" => "工作日",
+        "restday" => "休息日",
+        "holiday" => "节假日",
+        _ => s
     };
 
     /// <summary>存草稿（新建或改自己的草稿）。返回空串=成功，否则是错误说明。</summary>
     public static async Task<string> SaveFormAsync(
         string cs, OtUser user, int id, string deptId, string deptName, string applicant, string otDate,
-        string startTime, string endTime, double hours, string reason, List<ItemRow> items, CancellationToken ct)
+        string startTime, string endTime, double hours, string otType, double meal, string reason,
+        List<ItemRow> items, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(applicant)) return "申请人不能为空";
         if (otDate.Length != 8) return "加班日期不对";
         if (hours <= 0) return "加班时长要大于 0";
+        if (otType is not ("workday" or "restday" or "holiday")) otType = "workday";
+        if (meal < 0) meal = 0;
 
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
@@ -383,8 +406,8 @@ public static class OvertimeService
 
             await using var upd = new SqlCommand(
                 "update dm_ot_form set dept_id=@di, dept_name=@dn, applicant=@ap, ot_date=@d, start_time=@s, " +
-                "end_time=@e, hours=@h, reason=@r where id=@id", conn);
-            BindForm(upd, deptId, deptName, applicant, otDate, startTime, endTime, hours, reason);
+                "end_time=@e, hours=@h, ot_type=@t, meal=@m, reason=@r where id=@id", conn);
+            BindForm(upd, deptId, deptName, applicant, otDate, startTime, endTime, hours, otType, meal, reason);
             upd.Parameters.AddWithValue("@id", id);
             await upd.ExecuteNonQueryAsync(ct);
 
@@ -395,9 +418,9 @@ public static class OvertimeService
         else
         {
             await using var ins = new SqlCommand(
-                "insert into dm_ot_form(code,dept_id,dept_name,applicant,ot_date,start_time,end_time,hours,reason,status,created_by) " +
-                "output inserted.id values(@code,@di,@dn,@ap,@d,@s,@e,@h,@r,'draft',@by)", conn);
-            BindForm(ins, deptId, deptName, applicant, otDate, startTime, endTime, hours, reason);
+                "insert into dm_ot_form(code,dept_id,dept_name,applicant,ot_date,start_time,end_time,hours,ot_type,meal,reason,status,created_by) " +
+                "output inserted.id values(@code,@di,@dn,@ap,@d,@s,@e,@h,@t,@m,@r,'draft',@by)", conn);
+            BindForm(ins, deptId, deptName, applicant, otDate, startTime, endTime, hours, otType, meal, reason);
             ins.Parameters.AddWithValue("@code", $"JB{DateTime.Now:yyyyMMddHHmmss}");
             ins.Parameters.AddWithValue("@by", user.Login);
             id = Convert.ToInt32(await ins.ExecuteScalarAsync(ct));
@@ -418,7 +441,7 @@ public static class OvertimeService
     }
 
     private static void BindForm(SqlCommand cmd, string deptId, string deptName, string applicant,
-        string otDate, string startTime, string endTime, double hours, string reason)
+        string otDate, string startTime, string endTime, double hours, string otType, double meal, string reason)
     {
         cmd.Parameters.AddWithValue("@di", deptId);
         cmd.Parameters.AddWithValue("@dn", deptName);
@@ -427,6 +450,8 @@ public static class OvertimeService
         cmd.Parameters.AddWithValue("@s", startTime);
         cmd.Parameters.AddWithValue("@e", endTime);
         cmd.Parameters.AddWithValue("@h", (decimal)Math.Round(hours, 2));
+        cmd.Parameters.AddWithValue("@t", otType);
+        cmd.Parameters.AddWithValue("@m", (decimal)Math.Round(meal, 2));
         cmd.Parameters.AddWithValue("@r", reason);
     }
 
@@ -496,7 +521,7 @@ public static class OvertimeService
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand(
             "select code, dept_name, applicant, ot_date, start_time, end_time, hours, reason, status, created_by, created_at, " +
-            "reviewed_by, review_note from dm_ot_form where id=@id", conn);
+            "reviewed_by, review_note, ot_type, meal from dm_ot_form where id=@id", conn);
         cmd.Parameters.AddWithValue("@id", id);
         await using var r = await cmd.ExecuteReaderAsync(ct);
         if (!await r.ReadAsync(ct)) return "";
@@ -508,6 +533,8 @@ public static class OvertimeService
         sb.AppendLine("加班日期," + Csv(r.IsDBNull(3) ? "" : r.GetString(3)));
         sb.AppendLine("起止," + Csv((r.IsDBNull(4) ? "" : r.GetString(4)) + "-" + (r.IsDBNull(5) ? "" : r.GetString(5))));
         sb.AppendLine("时长(小时)," + (r.IsDBNull(6) ? "0" : Convert.ToString(r.GetValue(6))));
+        sb.AppendLine("加班类型," + TypeText(r.IsDBNull(13) ? "workday" : r.GetString(13).Trim()));
+        sb.AppendLine("餐补(元)," + (r.IsDBNull(14) ? "0" : Convert.ToString(r.GetValue(14))));
         sb.AppendLine("事由," + Csv(r.IsDBNull(7) ? "" : r.GetString(7)));
         sb.AppendLine("状态," + StatusText(r.IsDBNull(8) ? "" : r.GetString(8).Trim()));
         sb.AppendLine("填报人," + Csv(r.IsDBNull(9) ? "" : r.GetString(9)));

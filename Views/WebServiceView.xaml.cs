@@ -66,7 +66,10 @@ public partial class WebServiceView : UserControl
                        "    }\n  }\n}";
 
         ToolValue.Text = w.McpEnabled ? McpTools.Describe().Length.ToString() : "关";
-        TokenHint.Text = string.IsNullOrWhiteSpace(w.McpToken) ? "令牌：不校验" : "令牌：已启用";
+        TokenHint.Text = string.IsNullOrWhiteSpace(w.McpToken) ? "口令：不校验" : "口令：已开启";
+        TokenBox.Text = string.IsNullOrWhiteSpace(w.McpToken) ? "（未设置 · 不校验）" : w.McpToken;
+
+        RefreshCalls();
 
         ToggleButton.Content = running ? "停止服务" : "启动服务";
         ToggleButton.Style = running ? (Style)FindResource("Ghost") : (Style)FindResource("Primary");
@@ -142,6 +145,61 @@ public partial class WebServiceView : UserControl
     private void CopyMcp_Click(object sender, RoutedEventArgs e) => Copy(McpUrlBox.Text);
     private void CopyOt_Click(object sender, RoutedEventArgs e) => Copy(OtUrlBox.Text);
     private void CopyJson_Click(object sender, RoutedEventArgs e) => Copy(JsonBox.Text);
+    private void CopyToken_Click(object sender, RoutedEventArgs e) => Copy(_config?.Web.McpToken ?? "");
+
+    /// <summary>生成访问口令：写进配置 → 重启服务 → 刷新页面（JSON 会自动带上 Bearer）。</summary>
+    private async void GenToken_Click(object sender, RoutedEventArgs e)
+    {
+        if (_config is null || _log is null || _host is null || _busy) return;
+        _busy = true;
+        try
+        {
+            _config.Web.McpToken = WebHostService.NewToken();
+            ConfigService.Save(_config);
+            _log.Write("[服务] MCP 口令已更新");
+
+            if (_host.Running)
+            {
+                await _host.StopAsync();
+                await _host.StartAsync(_config, _log, _config.Web.Port);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log?.Write("[服务] 生成口令失败：" + ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+        await RefreshAsync();
+        Copy(_config.Web.McpToken);
+        StatusText.Text = $"{DateTime.Now:HH:mm:ss}  已生成新口令并复制到剪贴板";
+    }
+
+    private void RefreshCalls_Click(object sender, RoutedEventArgs e) => RefreshCalls();
+
+    private void RefreshCalls()
+    {
+        if (_host is null) return;
+        var calls = _host.RecentCalls(40);
+        var okBrush = (Brush)FindResource("Success");
+        var errBrush = (Brush)FindResource("Danger");
+
+        CallList.ItemsSource = calls.Select(c => new
+        {
+            Time = c.At.ToString("HH:mm:ss"),
+            Tool = c.Tool,
+            Args = string.IsNullOrWhiteSpace(c.Args) ? c.Ip : $"{c.Args}   ·   {c.Ip}",
+            Meta = $"{(c.Ok ? "ok" : "err")} {c.Ms}ms",
+            MetaBrush = c.Ok ? okBrush : errBrush
+        }).ToList();
+
+        var total = _host.CallCount;
+        CallSummary.Text = total == 0
+            ? "还没有调用"
+            : $"累计 {total:N0} 次 · 下面是最新 {Math.Min(total, 40)} 条（明细见 logs\\mcp-calls.jsonl）";
+    }
 
     private void Copy(string text)
     {

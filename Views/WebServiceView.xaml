@@ -133,6 +133,62 @@
                             <Button Content="复制 JSON" Click="CopyJson_Click" HorizontalAlignment="Left"
                                     Margin="0,8,0,0" />
 
+                            <TextBlock Text="访问口令（填了以后，客户端必须带这个口令才能调）"
+                                       Style="{StaticResource FieldLabel}" Margin="0,16,0,5" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="TokenBox" Style="{StaticResource CodeBox}" />
+                                <Button Grid.Column="1" Content="生成" Click="GenToken_Click" Margin="8,0,0,0"
+                                        VerticalAlignment="Stretch" />
+                                <Button Grid.Column="2" Content="复制" Click="CopyToken_Click" Margin="6,0,0,0"
+                                        VerticalAlignment="Stretch" />
+                            </Grid>
+                            <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                       Text="口令就是上面 JSON 里 headers 的 Bearer 值：点「生成」会自动写进配置并重启服务，「复制 JSON」就直接带上它。留空 = 不校验（只建议本机用）。" />
+
+                            <TextBlock Text="调用日志" Style="{StaticResource FieldLabel}" Margin="0,16,0,5" />
+                            <Border Background="#F7F9FD" BorderBrush="{StaticResource Border}" BorderThickness="1"
+                                    CornerRadius="8" Padding="10,8">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock x:Name="CallSummary" Style="{StaticResource Caption}" Text="还没有调用" />
+                                        <Button Content="刷新" Click="RefreshCalls_Click" HorizontalAlignment="Right"
+                                                FontSize="11" Padding="8,1" Style="{StaticResource Ghost}" />
+                                    </Grid>
+                                    <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl x:Name="CallList">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,2">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="58" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="{Binding Time}" Style="{StaticResource Caption}"
+                                                                   FontFamily="Consolas, Microsoft YaHei UI" />
+                                                        <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                                            <TextBlock Text="{Binding Tool}" FontSize="11.5"
+                                                                       FontFamily="Consolas, Microsoft YaHei UI"
+                                                                       Foreground="{StaticResource Text}" />
+                                                            <TextBlock Text="{Binding Args}" Style="{StaticResource Caption}"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="2" Text="{Binding Meta}" FontSize="11"
+                                                                   Foreground="{Binding MetaBrush}" />
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Border>
+
+
                             <TextBlock Text="这个服务能做什么" Style="{StaticResource FieldLabel}" Margin="0,16,0,6" />
                             <ItemsControl x:Name="ToolList">
                                 <ItemsControl.ItemTemplate>

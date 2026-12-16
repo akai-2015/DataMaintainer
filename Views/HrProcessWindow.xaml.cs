@@ -5,65 +5,141 @@ using DataMaintainer.Services;
 
 namespace DataMaintainer.Views;
 
-/// <summary>「处理」之后的对账小窗：我们算的人数 vs HR 日台帐，谁还没进台账一眼看清。</summary>
+/// <summary>「处理」的后台版：先把计划摆出来（谁缺、补成什么样），确认后写进 timer_list。</summary>
 public partial class HrProcessWindow : Window
 {
     private readonly AppConfig _config;
+    private readonly HrProcessService.Plan _plan;
+    private readonly Action<string>? _log;
 
-    public HrProcessWindow(AppConfig config, HrBridgeService.ReconcileResult rec)
+    public sealed class RowVm
+    {
+        public string EmpId { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string DeptId { get; init; } = "";
+        public string Span { get; init; } = "";
+        public string Hours { get; init; } = "";
+        public string Late { get; init; } = "";
+        public string Early { get; init; } = "";
+        public string Flag { get; init; } = "";
+        public Brush FlagBrush { get; init; } = Brushes.Gray;
+    }
+
+    public HrProcessWindow(AppConfig config, HrProcessService.Plan plan, Action<string>? log = null)
     {
         InitializeComponent();
         _config = config;
-        Render(rec);
+        _plan = plan;
+        _log = log;
+
+        var day = plan.Day.Length == 8
+            ? $"{plan.Day[..4]}-{plan.Day.Substring(4, 2)}-{plan.Day.Substring(6, 2)}"
+            : plan.Day;
+        SubText.Text = $"{day} · 班次：{plan.ClassName}";
+
+        PunchValue.Text = plan.Rows.Count.ToString("N0");
+        TodoValue.Text = plan.ToWrite.ToString("N0");
+        DoneValue.Text = plan.Skipped.ToString("N0");
+
+        HowText.Text = plan.Error != ""
+            ? plan.Error
+            : "规则按 HR 的口径来：打卡按顺序配成上/下班，每段封顶为段时长；整段没卡记缺勤；首卡晚于上班算迟到、末卡早于下班算早退。" +
+              " 右边「状态」如果是「HR 一致」说明和 HR 算的一样，显示「HR xx′」就是差几分钟（可以只看不写）。";
+
+        var accent = (Brush)FindResource("Accent");
+        var ok = (Brush)FindResource("Success");
+        var warn = (Brush)FindResource("Warn");
+
+        PlanList.ItemsSource = plan.Rows.Select(r =>
+        {
+            var hrMin = int.TryParse(r.ExistingTotal, out var m) ? m : -1;
+            var same = r.Exists && hrMin == r.Total;
+            return new RowVm
+            {
+                EmpId = r.EmpId,
+                Name = r.Name,
+                DeptId = r.DeptId,
+                Span = r.Total == 0 ? "—" : r.Span,
+                Hours = (r.Total / 60d).ToString("0.00"),
+                Late = r.Late > 0 ? r.Late + "′" : "",
+                Early = r.Early > 0 ? r.Early + "′" : "",
+                Flag = !r.Exists
+                    ? "待补"
+                    : r.ExistingBy == "dm"
+                        ? "本工具写过"
+                        : same ? "HR 一致" : $"HR {hrMin}′",
+                FlagBrush = !r.Exists ? ok : r.ExistingBy == "dm" ? accent : same ? ok : warn
+            };
+        }).ToList();
+
+        EmptyHint.Visibility = plan.Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ApplyButton.IsEnabled = plan.ToWrite > 0 || plan.Skipped > 0;
+
+        if (plan.Error != "")
+        {
+            ApplyButton.IsEnabled = false;
+            OverwriteCheck.IsEnabled = false;
+        }
     }
 
-    private void Render(HrBridgeService.ReconcileResult rec)
+    private async void Apply_Click(object sender, RoutedEventArgs e)
     {
-        SubText.Text = $"对账日期 {FormatDay(rec.Day)} · {DateTime.Now:HH:mm:ss}"
-                       + (string.IsNullOrWhiteSpace(rec.LastProcess) ? "" : $" · 最近一次处理 {rec.LastProcess}");
-
-        OurValue.Text = rec.OurPersons.ToString("N0");
-        HrValue.Text = rec.HrRows.ToString("N0");
-        MissValue.Text = rec.Error != "" ? "—" : rec.Missing.Count.ToString("N0");
-        MissValue.Foreground = (Brush)FindResource(rec.Missing.Count == 0 ? "Success" : "Danger");
-        HrHint.Text = string.IsNullOrWhiteSpace(rec.LastProcess) ? "timer_list" : "最近 " + rec.LastProcess;
-
-        if (rec.Error != "")
+        var overwrite = OverwriteCheck.IsChecked == true;
+        var todo = _plan.Rows.Count(r => overwrite || !r.Exists);
+        if (todo == 0)
         {
-            NoteText.Text = rec.Error;
-            MissTitle.Visibility = Visibility.Collapsed;
-            MissBox.Visibility = Visibility.Collapsed;
+            MessageBox.Show(this, "没有要写的行。", "处理", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        if (rec.Missing.Count == 0)
-        {
-            MissTitle.Visibility = Visibility.Collapsed;
-            MissBox.Visibility = Visibility.Collapsed;
-            NoteText.Text = "名单对得上：HR 日台帐里已经覆盖了我们算出的所有人。确认无误就去入账。";
+        var ask = overwrite
+            ? $"会覆盖 {todo:N0} 个人今天在 timer_list 里的行（含 HR 已经处理过的），确定继续？"
+            : $"把 {todo:N0} 个人今天的考勤写进 timer_list（HR 已有的不动），确定继续？";
+        if (MessageBox.Show(this, ask, "写入台账", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
-        }
 
-        MissTitle.Visibility = Visibility.Visible;
-        MissBox.Visibility = Visibility.Visible;
-        MissText.Text = string.Join("、", rec.Missing) + (rec.Missing.Count >= 30 ? " …（仅列前 30）" : "");
-        NoteText.Text = "这些人今天有打卡，但 HR 的 timer_list 里还没有——可能是那边还没点「处理」，也可能是没排班/没匹配上卡号。";
+        ApplyButton.IsEnabled = false;
+        ApplyButton.Content = "正在写…";
+        try
+        {
+            var res = await HrProcessService.ApplyAsync(_config, _plan.Day, _plan.Rows, overwrite, CancellationToken.None);
+            _log?.Invoke("[处理] " + res.Summary);
+            MessageBox.Show(this, res.Summary, "写入台账",
+                MessageBoxButton.OK, res.Error == "" && res.Failed == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            DialogResult = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke("[处理] 写入失败：" + ex.Message);
+            MessageBox.Show(this, "写入失败：" + ex.Message, "处理", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            ApplyButton.IsEnabled = true;
+            ApplyButton.Content = "写入台账";
+        }
     }
 
-    private static string FormatDay(string day) =>
-        day.Length == 8 ? $"{day[..4]}-{day.Substring(4, 2)}-{day.Substring(6, 2)}" : day;
-
-    private void BringAgain_Click(object sender, RoutedEventArgs e)
+    private void OpenHr_Click(object sender, RoutedEventArgs e)
     {
         var r = HrBridgeService.BringUpProcessWindow(_config);
-        if (!r.Ok) MessageBox.Show(r.Message, "处理", MessageBoxButton.OK, MessageBoxImage.Warning);
+        _log?.Invoke("[处理] " + r.Message.Replace("\n", " "));
+        MessageBox.Show(this, r.Message, "打开 HR", MessageBoxButton.OK,
+            r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
     }
 
-    private async void Reconcile_Click(object sender, RoutedEventArgs e)
+    private async void Rollback_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        var rec = await HrBridgeService.ReconcileAsync(_config, DateTime.Today.ToString("yyyyMMdd"),
-            CancellationToken.None);
-        Render(rec);
+        if (MessageBox.Show(this, $"把 {_plan.Day} 本工具写过（create_user_id = dm）的台账行删掉？", "撤销",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+
+        var n = await HrProcessService.RollbackAsync(_config, _plan.Day, CancellationToken.None);
+        _log?.Invoke($"[处理] 撤销 {n} 行（{_plan.Day}）");
+        MessageBox.Show(this, n < 0 ? "没配置考勤数据库连接。" : $"已撤销 {n:N0} 行。", "撤销",
+            MessageBoxButton.OK, MessageBoxImage.Information);
+        DialogResult = true;
+        Close();
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

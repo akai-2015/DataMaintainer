@@ -68,6 +68,11 @@
     padding:8px 10px;border-bottom:1px solid var(--line)}
   .items .row:last-child{border-bottom:0}
   .items .head{background:#f8fafd;color:var(--muted);font-size:12px}
+  .batch{background:#f8fafd;border:1px solid var(--line);border-radius:12px;padding:9px 10px;margin-bottom:8px}
+  .batch-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .batch-row .hint{font-size:11.5px;margin-left:2px}
+  #pasteBox{margin-top:9px}
+  #pasteBox textarea{font-family:Consolas,"Microsoft YaHei",monospace;font-size:12.5px}
   .login{min-height:100vh;display:grid;place-items:center}
   .login .card{width:min(380px,92vw);padding:26px}
   .login h1{font-size:18px;margin:10px 0 4px}
@@ -104,7 +109,44 @@
   @keyframes fade{from{opacity:0}to{opacity:1}}
   @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
 
-  /* ---- 手机/窄屏：文员用手机填单也顺手 ---- */
+  /* ---- 左侧菜单栏 + 主区 ---- */
+  #appView{display:none}
+  #appView.on{display:flex}
+  .shell{display:flex;min-height:100vh;align-items:stretch}
+  .side{width:210px;flex:0 0 210px;padding:18px 14px;border-right:1px solid var(--line);
+    background:linear-gradient(180deg,#fbfdff,#f6f9fe);display:flex;flex-direction:column;gap:6px;
+    position:sticky;top:0;height:100vh}
+  .side .brand{display:flex;align-items:center;gap:10px;padding:4px 6px 14px}
+  .side .brand b{font-size:14.5px;display:block}
+  .side .brand .hint{font-size:11.5px}
+  .side nav{display:flex;flex-direction:column;gap:3px}
+  .side nav button{display:flex;align-items:center;gap:9px;height:38px;padding:0 11px;border-radius:10px;
+    color:var(--soft);font-size:13px;transition:.15s;position:relative}
+  .side nav button span{width:18px;text-align:center;font-size:14px;opacity:.85}
+  .side nav button:hover{background:#eef4ff;color:var(--text)}
+  .side nav button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .side nav button.on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;
+    border-radius:3px;background:var(--accent)}
+  .side nav button i{font-style:normal;font-size:11px;color:#fff;background:var(--warn);border-radius:999px;
+    padding:0 6px;line-height:16px;margin-left:auto}
+  .side nav button i:empty{display:none}
+  .side .side-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+  .side .side-foot .who2{margin-bottom:8px;line-height:1.5;word-break:break-all}
+  .main{flex:1;min-width:0;padding:18px 20px 60px;max-width:1180px}
+  @media (max-width:860px){
+    #appView.on{display:block}
+    .shell{display:block}
+    .side{width:auto;flex:none;height:auto;position:static;border-right:0;border-bottom:1px solid var(--line);
+      padding:12px}
+    .side .brand{padding-bottom:10px}
+    .side nav{flex-direction:row;overflow-x:auto;gap:6px}
+    .side nav button{flex:0 0 auto;height:34px;padding:0 12px}
+    .side nav button.on::before{left:10px;right:10px;top:auto;bottom:0;width:auto;height:2px}
+    .side .side-foot{display:flex;align-items:center;gap:10px;margin-top:10px;padding-top:10px}
+    .side .side-foot .who2{margin:0;flex:1}
+    .main{padding:12px 12px 40px}
+  }
+
   @media (max-width:720px){
     .wrap{padding:12px 12px 40px}
     header{gap:10px}
@@ -138,65 +180,71 @@
   </div>
 </div>
 
-<div id="appView" class="wrap" style="display:none">
-  <header>
-    <div class="logo">加</div>
-    <div>
-      <h1>加班单</h1>
-      <div class="sub">填报 · 提交 · 审核 · 导出，一单到底</div>
+<div id="appView" class="shell">
+  <!-- 左侧菜单栏 -->
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">加</div>
+      <div><b>加班单</b><div class="hint">填报 · 审核 · 导出</div></div>
     </div>
-    <div class="who">
-      <span id="whoText"></span>
-      <button class="btn ghost sm" onclick="doLogout()">退出</button>
+    <nav id="tabs">
+      <button data-tab="mine" class="on"><span>📝</span>我的加班单</button>
+      <button data-tab="review" id="tabReview"><span>🕒</span>待审核<i id="reviewBadge"></i></button>
+      <button data-tab="users" id="tabUsers" style="display:none"><span>👥</span>账号</button>
+    </nav>
+    <div class="side-foot">
+      <div class="who2" id="whoText"></div>
+      <button class="btn ghost sm" onclick="doLogout()">退出登录</button>
     </div>
-  </header>
+  </aside>
 
-  <div class="stat" id="statBar"></div>
+  <main class="main">
+    <header>
+      <div>
+        <h1 id="pageTitle">我的加班单</h1>
+        <div class="sub" id="pageSub">填报 · 提交 · 审核 · 导出，一单到底</div>
+      </div>
+      <div class="who">
+        <select id="statusFilter" style="width:130px" onchange="loadForms()">
+          <option value="all">全部状态</option>
+          <option value="draft">草稿</option>
+          <option value="submitted">待审核</option>
+          <option value="approved">已通过</option>
+          <option value="rejected">已驳回</option>
+        </select>
+        <button class="btn" onclick="loadForms()">刷新</button>
+        <button class="btn primary" onclick="openEditor()">＋ 新建加班单</button>
+      </div>
+    </header>
 
-  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-    <div class="tabs" id="tabs">
-      <button data-tab="mine" class="on">我的加班单</button>
-      <button data-tab="review" id="tabReview">待审核 <span id="reviewBadge"></span></button>
-      <button data-tab="users" id="tabUsers" style="display:none">账号</button>
-    </div>
-    <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
-      <select id="statusFilter" style="width:130px" onchange="loadForms()">
-        <option value="all">全部状态</option>
-        <option value="draft">草稿</option>
-        <option value="submitted">待审核</option>
-        <option value="approved">已通过</option>
-        <option value="rejected">已驳回</option>
-      </select>
-      <button class="btn" onclick="loadForms()">刷新</button>
-      <button class="btn primary" onclick="openEditor()">＋ 新建加班单</button>
-    </div>
-  </div>
+    <div class="stat" id="statBar"></div>
 
-  <div class="card" style="margin-top:10px;padding:6px 12px 12px">
-    <div class="tscroll">
-    <table>
-      <thead>
-      <tr>
-        <th>单号</th><th>部门</th><th>申请人</th><th>加班日期</th><th>起止</th>
-        <th>时长</th><th>人数</th><th>状态</th><th>填报</th><th style="text-align:right">操作</th>
-      </tr>
-      </thead>
-      <tbody id="formBody"></tbody>
-    </table>
+    <div class="card" style="padding:6px 12px 12px">
+      <div class="tscroll">
+      <table>
+        <thead>
+        <tr>
+          <th>单号</th><th>部门</th><th>申请人</th><th>加班日期</th><th>起止</th>
+          <th>类型</th><th>时长</th><th>人数</th><th>状态</th><th>填报</th><th style="text-align:right">操作</th>
+        </tr>
+        </thead>
+        <tbody id="formBody"></tbody>
+      </table>
+      </div>
+      <div class="empty" id="formEmpty" style="display:none">这里还没有单子</div>
     </div>
-    <div class="empty" id="formEmpty" style="display:none">这里还没有单子</div>
-  </div>
 
-  <div class="card" id="usersCard" style="margin-top:14px;display:none">
-    <div style="display:flex;align-items:center;margin-bottom:8px">
-      <div><b>账号与权限</b><div class="hint">给各部门文员开账号；文员只能填自己部门的单，主管能看全部并审核</div></div>
-      <button class="btn primary sm" style="margin-left:auto" onclick="openUserEditor()">＋ 开账号</button>
+    <div class="card" id="usersCard" style="margin-top:14px;display:none">
+      <div style="display:flex;align-items:center;margin-bottom:8px">
+        <div><b>账号与权限</b><div class="hint">给各部门文员开账号；文员只能填自己部门的单，主管能看全部并审核</div></div>
+        <button class="btn primary sm" style="margin-left:auto" onclick="openUserEditor()">＋ 开账号</button>
+      </div>
+      <table>
+        <thead><tr><th>账号</th><th>姓名</th><th>部门</th><th>角色</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+        <tbody id="userBody"></tbody>
+      </table>
     </div>
-    <table>
-      <thead><tr><th>账号</th><th>姓名</th><th>部门</th><th>角色</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
-      <tbody id="userBody"></tbody>
-    </table>
-  </div>
+  </main>
 </div>
 
 <!-- 加班单编辑 -->
@@ -217,14 +265,48 @@
         <label class="f">结束<input id="fEnd" type="time" value="21:00"></label>
         <label class="f">时长（小时）<input id="fHours" type="number" step="0.5" min="0" value="3"></label>
       </div>
+      <div class="grid3">
+        <label class="f">加班类型<select id="fType">
+          <option value="workday">工作日加班（1.5 倍）</option>
+          <option value="restday">休息日加班（2 倍）</option>
+          <option value="holiday">法定节假日（3 倍）</option>
+        </select></label>
+        <label class="f">餐补（元）<input id="fMeal" type="number" step="1" min="0" value="0" placeholder="0 = 不申请"></label>
+        <label class="f">合计（人数 / 工时 / 餐补）
+          <input id="fSum" readonly value="—" style="background:#f8fafd"></label>
+      </div>
       <label class="f">加班事由<textarea id="fReason" rows="2" placeholder="例如：产线赶货 / 设备保养 / 月度结账"></textarea></label>
 
       <div>
-        <div style="display:flex;align-items:center;margin-bottom:6px">
+        <div style="display:flex;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
           <b style="font-size:12.5px">加班人员明细</b>
-          <span class="hint" style="margin-left:8px">按人头填时长；不填就跟着上面的时长</span>
+          <span class="hint">按人头填时长；不填就跟着上面的时长</span>
           <button class="btn sm" style="margin-left:auto" onclick="addItemRow()">＋ 加一行</button>
         </div>
+
+        <!-- 批量添加 -->
+        <div class="batch">
+          <div class="batch-row">
+            <button class="btn sm" onclick="importDeptAll()">按部门全员导入</button>
+            <button class="btn sm" onclick="togglePaste()">粘贴多行导入</button>
+            <span class="hint">统一时长</span>
+            <input id="batchHours" type="number" step="0.5" min="0" placeholder="3" style="width:74px">
+            <button class="btn sm" onclick="applyAllHours()">套用到全部</button>
+            <button class="btn sm danger" style="margin-left:auto" onclick="clearItems()">清空明细</button>
+          </div>
+          <div id="pasteBox" style="display:none">
+            <textarea id="pasteText" rows="3" placeholder="一行一个：工号或姓名，后面可跟时长（空格/逗号/Tab 分隔）
+例如：
+S0001 3
+张三
+李四,4"></textarea>
+            <div style="display:flex;gap:8px;margin-top:8px">
+              <button class="btn sm primary" onclick="doPaste()">导入这几行</button>
+              <span class="hint">重复的人会自动跳过；姓名重名的只取第一个，建议用工号</span>
+            </div>
+          </div>
+        </div>
+
         <div class="items">
           <div class="row head"><div>员工</div><div>时长(h)</div><div>备注</div><div></div></div>
           <div id="itemRows"></div>
@@ -284,8 +366,8 @@ async function api(url,opt){
   if(j.error) throw new Error(j.error);
   return j;
 }
-function showLogin(){$('loginView').style.display='grid';$('appView').style.display='none';}
-function showApp(){$('loginView').style.display='none';$('appView').style.display='block';}
+function showLogin(){$('loginView').style.display='grid';$('appView').classList.remove('on');}
+function showApp(){$('loginView').style.display='none';$('appView').classList.add('on');}
 
 async function boot(){
   try{ me=await api('/ot/api/me'); }
@@ -322,6 +404,10 @@ document.querySelectorAll('#tabs button').forEach(b=>{
     document.querySelectorAll('#tabs button').forEach(x=>x.classList.remove('on'));
     b.classList.add('on'); tab=b.dataset.tab;
     $('usersCard').style.display=tab==='users'?'':'none';
+    const title={mine:'我的加班单',review:'待审核',users:'账号'}[tab]||'加班单';
+    const sub={mine:'填单、存草稿、提交都在这',review:'主管 / 管理员在这里通过或驳回',users:'给各部门文员开账号、停用离职账号'}[tab]||'';
+    if($('pageTitle')) $('pageTitle').textContent=title;
+    if($('pageSub')) $('pageSub').textContent=sub;
     if(tab==='users') await loadUsers();
     else await loadForms();
   };
@@ -345,6 +431,7 @@ async function loadForms(){
     return `<tr>
       <td>${esc(f.code||'—')}</td><td>${esc(f.deptName)}</td><td>${esc(f.applicant)}</td>
       <td>${fmtDay(f.otDate)}</td><td>${esc(f.startTime)}–${esc(f.endTime)}</td>
+      <td>${esc(f.typeText||'工作日')}</td>
       <td>${f.hours.toFixed(1)}h</td><td>${f.items.length}</td>
       <td><span class="tag ${f.status}">${esc(f.statusText)}</span></td>
       <td>${esc(f.createdBy)}<div class="hint">${esc(f.createdAt)}</div></td>
@@ -376,12 +463,16 @@ async function openEditor(id){
   $('fStart').value=f?f.startTime:'18:00';
   $('fEnd').value=f?f.endTime:'21:00';
   $('fHours').value=f?f.hours:3;
+  $('fType').value=f?(f.otType||'workday'):'workday';
+  $('fMeal').value=f?(f.meal||0):0;
   $('fReason').value=f?f.reason:'';
   editingItems=f?f.items.map(i=>({...i})):[];
+  $('pasteBox').style.display='none';
   await refreshEmployees();
   renderItems();
   $('editMask').classList.add('on');
   recalcHours();
+  updateSum();
 }
 function closeEditor(){$('editMask').classList.remove('on');}
 async function refreshEmployees(){
@@ -402,14 +493,72 @@ function itemRowHtml(i,idx){
 }
 function renderItems(){
   $('itemRows').innerHTML=editingItems.map((i,idx)=>itemRowHtml(i,idx)).join('');
+  updateSum();
 }
 function setItem(idx,key,val,name){
   if(key==='empId'){ editingItems[idx].empId=val; editingItems[idx].empName=name||''; }
-  else if(key==='hours') editingItems[idx].hours=parseFloat(val)||0;
+  else if(key==='hours'){ editingItems[idx].hours=parseFloat(val)||0; }
   else editingItems[idx].note=val;
+  updateSum();
 }
 function delItem(idx){ editingItems.splice(idx,1); renderItems(); }
 function addItemRow(){ editingItems.push({empId:'',empName:'',hours:0,note:''}); renderItems(); }
+
+// ---------- 批量添加明细 ----------
+function updateSum(){
+  const n=editingItems.filter(i=>i.empId).length;
+  const h=editingItems.filter(i=>i.empId).reduce((s,i)=>s+(i.hours>0?i.hours:(parseFloat($('fHours').value)||0)),0);
+  const meal=parseFloat($('fMeal').value)||0;
+  $('fSum').value=`${n} 人 / ${h.toFixed(1)} h / 餐补 ${meal.toFixed(2)} 元`;
+}
+function importDeptAll(){
+  const base=parseFloat($('batchHours').value)||0;
+  const have=new Set(editingItems.map(i=>i.empId).filter(Boolean));
+  let add=0;
+  emps.forEach(e=>{
+    if(have.has(String(e.id))) return;
+    editingItems.push({empId:String(e.id),empName:e.name,hours:base,note:''}); add++;
+  });
+  renderItems();
+  toast(add?`已导入 ${add} 人（${depts.find(d=>d.id===$('fDept').value)?.name||'当前部门'}）`:'这个部门的人都已在明细里');
+}
+function togglePaste(){
+  const box=$('pasteBox');
+  box.style.display=box.style.display==='none'?'':'none';
+  if(box.style.display!=='none') $('pasteText').focus();
+}
+function doPaste(){
+  const lines=$('pasteText').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  if(!lines.length){ toast('先把名单粘进来'); return; }
+  const base=parseFloat($('batchHours').value)||0;
+  const have=new Set(editingItems.map(i=>i.empId).filter(Boolean));
+  const byId={}, byName={};
+  emps.forEach(e=>{ byId[String(e.id)]=e; (byName[e.name]=byName[e.name]||[]).push(e); });
+  let add=0, miss=[];
+  lines.forEach(line=>{
+    const parts=line.split(/[\s,，\t]+/).filter(Boolean);
+    const key=parts[0], hrs=parseFloat(parts[1])||base;
+    let e=byId[key] || (byName[key]&&byName[key][0]);
+    if(!e){ miss.push(key); return; }
+    if(have.has(String(e.id))) return;
+    have.add(String(e.id));
+    editingItems.push({empId:String(e.id),empName:e.name,hours:hrs,note:''}); add++;
+  });
+  renderItems();
+  toast(`导入 ${add} 人${miss.length?`，没找到 ${miss.length} 个（${miss.slice(0,3).join('、')}${miss.length>3?'…':''}）`:''}`);
+}
+function applyAllHours(){
+  const h=parseFloat($('batchHours').value);
+  if(!(h>0)){ toast('先填统一时长'); return; }
+  editingItems.forEach(i=>i.hours=h);
+  renderItems();
+  toast(`已把 ${editingItems.length} 行都改成 ${h}h`);
+}
+function clearItems(){
+  if(!editingItems.length) return;
+  if(!confirm('清空全部明细？')) return;
+  editingItems=[]; renderItems();
+}
 
 function recalcHours(){
   const s=$('fStart').value,e=$('fEnd').value;
@@ -421,6 +570,8 @@ function recalcHours(){
 }
 $('fStart').addEventListener('change',recalcHours);
 $('fEnd').addEventListener('change',recalcHours);
+$('fHours').addEventListener('input',updateSum);
+$('fMeal').addEventListener('input',updateSum);
 
 async function saveForm(submit){
   $('editErr').textContent='';
@@ -430,7 +581,9 @@ async function saveForm(submit){
     id:editingFormId, deptId:$('fDept').value, deptName:$('fDept').selectedOptions[0]?.textContent||'',
     applicant:$('fApplicant').value, otDate:d,
     startTime:$('fStart').value, endTime:$('fEnd').value,
-    hours:parseFloat($('fHours').value)||0, reason:$('fReason').value,
+    hours:parseFloat($('fHours').value)||0,
+    otType:$('fType').value, meal:parseFloat($('fMeal').value)||0,
+    reason:$('fReason').value,
     items:editingItems.filter(i=>i.empId)
   };
   try{
