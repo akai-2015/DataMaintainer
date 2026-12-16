@@ -37,15 +37,51 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+
+        <!-- 左侧菜单栏的条目：悬停浅底、选中左侧蓝条 -->
+        <Style x:Key="RailItem" TargetType="Button">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="11,9" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{StaticResource TextSoft}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7"
+                                Padding="{TemplateBinding Padding}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="Stripe" Width="3" CornerRadius="2" Background="Transparent"
+                                        Margin="0,1,9,1" />
+                                <ContentPresenter Grid.Column="1" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#F2F6FD" />
+                            </Trigger>
+                            <Trigger Property="Tag" Value="on">
+                                <Setter TargetName="Stripe" Property="Background" Value="{StaticResource Accent}" />
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentSoft}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
     <Grid Margin="20,18,20,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="2.35*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="1.55*" />
+            <RowDefinition Height="2.15*" />
+            <RowDefinition Height="1.85*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -200,123 +236,167 @@
             </Border>
         </Grid>
 
-        <!-- ④ 工具条：明细 / 日汇总 -->
+        <!-- ④ 左侧菜单栏 + 工具条 + 表格 -->
         <Grid Grid.Row="3" Margin="2,14,2,0">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="152" />
+                <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- 分段切换 -->
-            <Border BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="8"
-                    Background="{StaticResource CardBg}" Padding="2" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal">
-                    <Button x:Name="TabPunch" Content="打卡明细" Style="{StaticResource SegBtn}"
-                            Click="TabPunch_Click" />
-                    <Button x:Name="TabSummary" Content="考勤汇总" Style="{StaticResource SegBtn}"
-                            Click="TabSummary_Click" />
-                </StackPanel>
+            <!-- 左侧菜单栏：明细 / 汇总两个视图，条数直接写在菜单上 -->
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="10,12">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock Text="考勤视图" Style="{StaticResource FieldLabel}" Margin="4,0,0,8" />
+                        <Button x:Name="RailPunch" Tag="on" Style="{StaticResource RailItem}" Click="TabPunch_Click">
+                            <StackPanel>
+                                <TextBlock x:Name="RailPunchTitle" Text="打卡明细" FontSize="12.5" FontWeight="SemiBold" />
+                                <TextBlock x:Name="RailPunchSub" Text="单人单次打卡" Style="{StaticResource Caption}"
+                                           FontSize="10.5" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="RailSummary" Style="{StaticResource RailItem}" Click="TabSummary_Click">
+                            <StackPanel>
+                                <TextBlock x:Name="RailSummaryTitle" Text="考勤汇总" FontSize="12.5" />
+                                <TextBlock x:Name="RailSummarySub" Text="人 × 日折叠" Style="{StaticResource Caption}"
+                                           FontSize="10.5" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom">
+                        <Border Height="1" Background="{StaticResource Divider}" Margin="2,10,2,8" />
+                        <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" FontSize="10.5"
+                                   Text="打卡正本只读：这里算的都是入账前给你看的，不写 HR 的表。" />
+                    </StackPanel>
+                </DockPanel>
             </Border>
 
-            <!-- 明细用：单日 -->
-            <StackPanel x:Name="PunchBar" Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0"
-                        VerticalAlignment="Center">
-                <DatePicker x:Name="DayPicker" Width="172" SelectedDateChanged="DayPicker_SelectedDateChanged" />
-            </StackPanel>
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
-            <!-- 汇总用：起止日期 + 班次 -->
-            <StackPanel x:Name="SummaryBar" Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0"
-                        VerticalAlignment="Center" Visibility="Collapsed">
-                <DatePicker x:Name="FromPicker" Width="172" SelectedDateChanged="RangePicker_SelectedDateChanged" />
-                <TextBlock Text="→" Margin="7,0" VerticalAlignment="Center" Style="{StaticResource Caption}" />
-                <DatePicker x:Name="ToPicker" Width="172" SelectedDateChanged="RangePicker_SelectedDateChanged" />
-                <Border Background="{StaticResource AccentSoft}" CornerRadius="6" Padding="9,3" Margin="10,0,0,0"
-                        VerticalAlignment="Center">
-                    <TextBlock x:Name="ShiftHint" Text="班次 08:00–17:30" FontSize="11.5"
-                               Foreground="{StaticResource Accent}" />
-                </Border>
-            </StackPanel>
+                <!-- 工具条：日期 + 操作，按当前视图切换 -->
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-            <Button Grid.Column="2" Content="刷新" Click="Refresh_Click" Margin="8,0,0,0" MinWidth="68" Height="32" />
-            <Button Grid.Column="3" Content="导出 CSV" Click="Export_Click" MinWidth="84" Height="32" />
-            <Button Grid.Column="4" x:Name="FilterBadOnlyButton" Content="只看异常" Click="FilterBadOnly_Click"
-                    MinWidth="84" Height="32" Style="{StaticResource Ghost}" Visibility="Collapsed" />
-        </Grid>
+                    <!-- 明细用：单日 -->
+                    <StackPanel x:Name="PunchBar" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="日期" Style="{StaticResource FieldLabel}" VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                        <DatePicker x:Name="DayPicker" Width="184"
+                                    SelectedDateChanged="DayPicker_SelectedDateChanged" />
+                    </StackPanel>
 
-        <!-- ⑤ 表格：明细 / 汇总 -->
-        <Border Grid.Row="4" Style="{StaticResource Card}" Margin="0,8,0,0" Padding="12,8,12,10">
-            <DockPanel>
-                <Grid DockPanel.Dock="Top" Margin="4,2,4,8">
-                    <TextBlock x:Name="PunchCountText" Style="{StaticResource Caption}" Text="—" />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                        <StackPanel x:Name="Legend" Orientation="Horizontal" Visibility="Collapsed">
-                            <Border Background="{StaticResource WarnSoft}" CornerRadius="4" Padding="7,1" Margin="0,0,6,0">
-                                <TextBlock Text="迟到 / 早退" FontSize="10.5" Foreground="{StaticResource Warn}" />
-                            </Border>
-                            <Border Background="{StaticResource DangerSoft}" CornerRadius="4" Padding="7,1" Margin="0,0,6,0">
-                                <TextBlock Text="缺卡" FontSize="10.5" Foreground="{StaticResource Danger}" />
-                            </Border>
-                            <Border Background="{StaticResource AccentSoft}" CornerRadius="4" Padding="7,1">
-                                <TextBlock Text="进行中" FontSize="10.5" Foreground="{StaticResource Accent}" />
-                            </Border>
-                        </StackPanel>
+                    <!-- 汇总用：起止日期 + 班次 -->
+                    <StackPanel x:Name="SummaryBar" Orientation="Horizontal" VerticalAlignment="Center"
+                                Visibility="Collapsed">
+                        <DatePicker x:Name="FromPicker" Width="184"
+                                    SelectedDateChanged="RangePicker_SelectedDateChanged" />
+                        <TextBlock Text="→" Margin="7,0" VerticalAlignment="Center"
+                                   Style="{StaticResource Caption}" />
+                        <DatePicker x:Name="ToPicker" Width="184"
+                                    SelectedDateChanged="RangePicker_SelectedDateChanged" />
+                        <Border Background="{StaticResource AccentSoft}" CornerRadius="6" Padding="9,3"
+                                Margin="10,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="ShiftHint" Text="班次 08:00–17:30" FontSize="11.5"
+                                       Foreground="{StaticResource Accent}" />
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="刷新" Click="Refresh_Click" MinWidth="68" Height="32" />
+                        <Button Content="导出 CSV" Click="Export_Click" MinWidth="84" Height="32" />
+                        <Button x:Name="FilterBadOnlyButton" Content="只看异常" Click="FilterBadOnly_Click"
+                                MinWidth="84" Height="32" Style="{StaticResource Ghost}"
+                                Visibility="Collapsed" Margin="0" />
                     </StackPanel>
                 </Grid>
-            <Grid>
-                <DataGrid x:Name="PunchGrid">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="工号" Binding="{Binding EmpId}" Width="92" />
-                        <DataGridTextColumn Header="卡号" Binding="{Binding Card}" Width="82" />
-                        <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="104" />
-                        <DataGridTextColumn Header="部门" Binding="{Binding Dept}" Width="80" />
-                        <DataGridTextColumn Header="日期" Binding="{Binding Day}" Width="104" />
-                        <DataGridTextColumn Header="打卡时刻" Binding="{Binding Clock}" Width="92" />
-                        <DataGridTextColumn Header="设备" Binding="{Binding DeviceName}" Width="*" />
-                    </DataGrid.Columns>
-                </DataGrid>
 
-                <DataGrid x:Name="SummaryGrid" Visibility="Collapsed">
-                    <DataGrid.RowStyle>
-                        <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding State}" Value="缺卡">
-                                    <Setter Property="Background" Value="{StaticResource DangerSoft}" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding State}" Value="迟到">
-                                    <Setter Property="Background" Value="{StaticResource WarnSoft}" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding State}" Value="早退">
-                                    <Setter Property="Background" Value="{StaticResource WarnSoft}" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding State}" Value="迟到·早退">
-                                    <Setter Property="Background" Value="{StaticResource WarnSoft}" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </DataGrid.RowStyle>
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="工号" Binding="{Binding EmpId}" Width="88" />
-                        <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="92" />
-                        <DataGridTextColumn Header="部门" Binding="{Binding Dept}" Width="72" />
-                        <DataGridTextColumn Header="日期" Binding="{Binding Day}" Width="100" />
-                        <DataGridTextColumn Header="上班" Binding="{Binding InTime}" Width="78" />
-                        <DataGridTextColumn Header="下班" Binding="{Binding OutTime}" Width="78" />
-                        <DataGridTextColumn Header="工时" Binding="{Binding HoursText}" Width="70" />
-                        <DataGridTextColumn Header="次数" Binding="{Binding Punches}" Width="56" />
-                        <DataGridTextColumn Header="卡号" Binding="{Binding Card}" Width="82" />
-                        <DataGridTextColumn Header="判定" Binding="{Binding State}" Width="*" />
-                    </DataGrid.Columns>
-                </DataGrid>
-                </Grid>
-            </DockPanel>
-        </Border>
+                <!-- 表格：明细 / 汇总 -->
+                <Border Grid.Row="1" Style="{StaticResource Card}" Padding="12,8,12,10">
+                    <DockPanel>
+                        <Grid DockPanel.Dock="Top" Margin="4,2,4,8">
+                            <TextBlock x:Name="PunchCountText" Style="{StaticResource Caption}" Text="—" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <StackPanel x:Name="Legend" Orientation="Horizontal" Visibility="Collapsed">
+                                    <Border Background="{StaticResource WarnSoft}" CornerRadius="4" Padding="7,1"
+                                            Margin="0,0,6,0">
+                                        <TextBlock Text="迟到 / 早退" FontSize="10.5"
+                                                   Foreground="{StaticResource Warn}" />
+                                    </Border>
+                                    <Border Background="{StaticResource DangerSoft}" CornerRadius="4" Padding="7,1"
+                                            Margin="0,0,6,0">
+                                        <TextBlock Text="缺卡" FontSize="10.5"
+                                                   Foreground="{StaticResource Danger}" />
+                                    </Border>
+                                    <Border Background="{StaticResource AccentSoft}" CornerRadius="4" Padding="7,1">
+                                        <TextBlock Text="进行中" FontSize="10.5"
+                                                   Foreground="{StaticResource Accent}" />
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                        <Grid>
+                            <DataGrid x:Name="PunchGrid">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="工号" Binding="{Binding EmpId}" Width="92" />
+                                    <DataGridTextColumn Header="卡号" Binding="{Binding Card}" Width="82" />
+                                    <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="104" />
+                                    <DataGridTextColumn Header="部门" Binding="{Binding Dept}" Width="80" />
+                                    <DataGridTextColumn Header="日期" Binding="{Binding Day}" Width="104" />
+                                    <DataGridTextColumn Header="打卡时刻" Binding="{Binding Clock}" Width="92" />
+                                    <DataGridTextColumn Header="设备" Binding="{Binding DeviceName}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <DataGrid x:Name="SummaryGrid" Visibility="Collapsed">
+                                <DataGrid.RowStyle>
+                                    <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding State}" Value="缺卡">
+                                                <Setter Property="Background" Value="{StaticResource DangerSoft}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="迟到">
+                                                <Setter Property="Background" Value="{StaticResource WarnSoft}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="早退">
+                                                <Setter Property="Background" Value="{StaticResource WarnSoft}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="迟到·早退">
+                                                <Setter Property="Background" Value="{StaticResource WarnSoft}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.RowStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="工号" Binding="{Binding EmpId}" Width="88" />
+                                    <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="92" />
+                                    <DataGridTextColumn Header="部门" Binding="{Binding Dept}" Width="72" />
+                                    <DataGridTextColumn Header="日期" Binding="{Binding Day}" Width="100" />
+                                    <DataGridTextColumn Header="上班" Binding="{Binding InTime}" Width="78" />
+                                    <DataGridTextColumn Header="下班" Binding="{Binding OutTime}" Width="78" />
+                                    <DataGridTextColumn Header="工时" Binding="{Binding HoursText}" Width="70" />
+                                    <DataGridTextColumn Header="次数" Binding="{Binding Punches}" Width="56" />
+                                    <DataGridTextColumn Header="卡号" Binding="{Binding Card}" Width="82" />
+                                    <DataGridTextColumn Header="判定" Binding="{Binding State}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </Grid>
 
         <!-- ⑥ 状态条 -->
-        <Border Grid.Row="5" Margin="0,12,0,0" Style="{StaticResource CardTight}">
+        <Border Grid.Row="4" Margin="0,12,0,0" Style="{StaticResource CardTight}">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -333,4 +413,5 @@
         </Border>
     </Grid>
 </UserControl>
+
 

@@ -160,6 +160,52 @@ public partial class SettingsWindow : Window
             BackupDirBox.Text = dialog.FolderName;
     }
 
+    /// <summary>打开当前目标的备份目录（就是主界面原来那颗按钮，挪进设置里了）。</summary>
+    private void OpenBackupDir_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current is null)
+        {
+            MessageBox.Show("先在「数据库连接」里选一个目标。", "备份目录",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        try
+        {
+            FlushIntoTarget(_current);
+            var dir = BackupService.ResolveDirectory(_config, _current);
+            System.IO.Directory.CreateDirectory(dir);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{dir}\"")
+            {
+                UseShellExecute = true
+            });
+            DirHint.Text = $"备份目录：{dir}";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("打不开备份目录：" + ex.Message, "备份目录", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    /// <summary>打开运行日志目录。</summary>
+    private void OpenLogDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dir = System.IO.Path.Combine(ConfigService.BaseDirectory, "logs");
+            System.IO.Directory.CreateDirectory(dir);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{dir}\"")
+            {
+                UseShellExecute = true
+            });
+            DirHint.Text = $"日志目录：{dir}";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("打不开日志目录：" + ex.Message, "运行日志", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private async void TestConnection_Click(object sender, RoutedEventArgs e)
     {
         if (_current is null) return;

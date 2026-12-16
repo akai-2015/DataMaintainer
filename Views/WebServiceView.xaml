@@ -126,29 +126,113 @@
                                         VerticalAlignment="Stretch" />
                             </Grid>
 
-                            <TextBlock Text="客户端配置（选「远程 / HTTP 类型的 MCP」，把 url 换成上面那行）"
-                                       Style="{StaticResource FieldLabel}" Margin="0,14,0,5" />
-                            <TextBox x:Name="JsonBox" Style="{StaticResource CodeBox}" MinHeight="104" MaxHeight="150"
-                                     VerticalScrollBarVisibility="Auto" />
-                            <Button Content="复制 JSON" Click="CopyJson_Click" HorizontalAlignment="Left"
-                                    Margin="0,8,0,0" />
+                            <Expander Margin="0,14,0,0" IsExpanded="False">
+                                <Expander.Header>
+                                    <TextBlock Text="客户端配置 JSON（点开看 / 复制）" FontSize="12"
+                                               Foreground="{StaticResource TextSoft}" />
+                                </Expander.Header>
+                                <StackPanel Margin="0,8,0,0">
+                                    <TextBlock Text="选「远程 / HTTP 类型的 MCP」，把 url 换成上面那行"
+                                               Style="{StaticResource Caption}" Margin="0,0,0,5" />
+                                    <TextBox x:Name="JsonBox" Style="{StaticResource CodeBox}" MinHeight="104"
+                                             MaxHeight="150" VerticalScrollBarVisibility="Auto" />
+                                    <Button Content="复制 JSON" Click="CopyJson_Click" HorizontalAlignment="Left"
+                                            Margin="0,8,0,0" />
+                                </StackPanel>
+                            </Expander>
 
-                            <TextBlock Text="访问口令（填了以后，客户端必须带这个口令才能调）"
-                                       Style="{StaticResource FieldLabel}" Margin="0,16,0,5" />
+                            <TextBlock Text="访问令牌（可以加多个，给豆包 / Cherry Studio / 某台电脑各发一个；令牌只显示头尾，点「复制」拿全文）"
+                                       Style="{StaticResource FieldLabel}" Margin="0,16,0,5" TextWrapping="Wrap" />
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox x:Name="TokenBox" Style="{StaticResource CodeBox}" />
-                                <Button Grid.Column="1" Content="生成" Click="GenToken_Click" Margin="8,0,0,0"
-                                        VerticalAlignment="Stretch" />
-                                <Button Grid.Column="2" Content="复制" Click="CopyToken_Click" Margin="6,0,0,0"
-                                        VerticalAlignment="Stretch" />
+                                <TextBox x:Name="NewTokenNameBox" MinHeight="32" Padding="9,6"
+                                         ToolTip="给这个令牌起个名，方便以后认出是谁在用，例如：豆包、Cherry、前台电脑">
+                                    <TextBox.Style>
+                                        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                                            <Style.Triggers>
+                                                <Trigger Property="Text" Value="">
+                                                    <Setter Property="Background">
+                                                        <Setter.Value>
+                                                            <VisualBrush Stretch="None" AlignmentX="Left" AlignmentY="Center">
+                                                                <VisualBrush.Visual>
+                                                                    <TextBlock Text="  给谁用的？例如：豆包 / Cherry / 前台电脑"
+                                                                               Foreground="#A9B6C8" Margin="9,0,0,0" />
+                                                                </VisualBrush.Visual>
+                                                            </VisualBrush>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBox.Style>
+                                </TextBox>
+                                <Button Grid.Column="1" Content="新建令牌" Click="GenToken_Click" Margin="8,0,0,0"
+                                        VerticalAlignment="Stretch" Style="{StaticResource Primary}" />
                             </Grid>
+
+                            <Border Background="#F7F9FD" BorderBrush="{StaticResource Border}" BorderThickness="1"
+                                    CornerRadius="8" Padding="10,4,10,6" Margin="0,8,0,0">
+                                <StackPanel>
+                                    <Grid Margin="0,4,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="TokenState" Style="{StaticResource Caption}" Text="不校验" />
+                                        <TextBlock x:Name="TokenCountText" Grid.Column="1" Style="{StaticResource Caption}"
+                                                   Text="" />
+                                    </Grid>
+                                    <ScrollViewer MaxHeight="132" VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl x:Name="TokenList">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border BorderBrush="{StaticResource Divider}" BorderThickness="0,0,0,1"
+                                                            Padding="0,5">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding Name}" FontSize="12"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{StaticResource Text}" />
+                                                                <TextBlock Text="{Binding Created}" Style="{StaticResource Caption}"
+                                                                           FontSize="10.5" />
+                                                            </StackPanel>
+                                                            <TextBlock Grid.Column="1" Text="{Binding Mask}" FontSize="12"
+                                                                       VerticalAlignment="Center" Margin="8,0,10,0"
+                                                                       FontFamily="Consolas, Microsoft YaHei UI"
+                                                                       Foreground="{StaticResource TextSoft}" />
+                                                            <Button Grid.Column="2" Content="复制" Click="CopyRowToken_Click"
+                                                                    FontSize="11" Padding="9,2" Margin="0,0,6,0"
+                                                                    Style="{StaticResource Ghost}" />
+                                                            <Button Grid.Column="3" Content="重置" Click="ResetRowToken_Click"
+                                                                    FontSize="11" Padding="9,2" Margin="0,0,6,0"
+                                                                    Style="{StaticResource Ghost}"
+                                                                    ToolTip="换一个新令牌（旧的立即失效），适合怀疑泄露时用" />
+                                                            <Button Grid.Column="4" Content="删除" Click="DelRowToken_Click"
+                                                                    FontSize="11" Padding="9,2"
+                                                                    Foreground="{StaticResource Danger}"
+                                                                    Style="{StaticResource Ghost}" />
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                    <TextBlock x:Name="TokenEmpty" Style="{StaticResource Caption}" Margin="0,4,0,2"
+                                               Text="还没有令牌：谁都能调。至少建一个，客户端要在 headers 里带 Bearer。" />
+                                </StackPanel>
+                            </Border>
                             <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,0"
-                                       Text="口令就是上面 JSON 里 headers 的 Bearer 值：点「生成」会自动写进配置并重启服务，「复制 JSON」就直接带上它。留空 = 不校验（只建议本机用）。" />
+                                       Text="新建令牌会自动写进配置、重启服务并复制到剪贴板；「复制 JSON」拿到的就是第一个令牌。留空 = 不校验（只建议本机用）。" />
 
                             <TextBlock Text="调用日志" Style="{StaticResource FieldLabel}" Margin="0,16,0,5" />
                             <Border Background="#F7F9FD" BorderBrush="{StaticResource Border}" BorderThickness="1"

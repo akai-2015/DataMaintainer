@@ -71,6 +71,14 @@ public partial class MainWindow : Window
         AttendancePane.ScheduleChanged += UpdateAttendanceScheduleHint;
         ServicePane.Attach(_config, _log, _web);
         ServicePane.SettingsRequested += () => OpenSettings_Click(this, new RoutedEventArgs());
+        DashboardPane.Attach(_config, _log, _web);
+        DashboardPane.SettingsRequested += () => OpenSettings_Click(this, new RoutedEventArgs());
+        DashboardPane.NavigateRequested += async page =>
+        {
+            if (!SwitchTo(page)) return;
+            if (page == "attendance") await AttendancePane.ActivateAsync();
+            else if (page == "service") await ServicePane.RefreshAsync();
+        };
         UpdateServiceBadge();
         RefreshTargetCombo(0);
         _tick.Tick += Tick_Tick;
@@ -98,6 +106,13 @@ public partial class MainWindow : Window
                 UpdateServiceBadge();
                 await ServicePane.RefreshAsync();
             }), DispatcherPriority.ApplicationIdle);
+
+        // 仪表盘先出数（探活 + 台账试算都在后台跑，不挡窗口）
+        Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            await Task.Delay(400);
+            await DashboardPane.ActivateAsync();
+        }), DispatcherPriority.Background);
 
         _log.Write($"程序启动，配置文件：{ConfigService.ConfigPath}");
         foreach (var target in _config.Targets)
@@ -550,7 +565,13 @@ public partial class MainWindow : Window
 
     // ---------- 左侧菜单 ----------
 
-    private string _page = "maintain";
+    private string _page = "dashboard";
+
+    private async void NavDash_Click(object sender, RoutedEventArgs e)
+    {
+        if (!SwitchTo("dashboard")) return;
+        await DashboardPane.ActivateAsync();
+    }
 
     private void NavMaintain_Click(object sender, RoutedEventArgs e) => SwitchTo("maintain");
 
@@ -566,21 +587,24 @@ public partial class MainWindow : Window
         await ServicePane.RefreshAsync();
     }
 
-    /// <summary>三页互斥切换；返回 true 表示真的换了页（需要拉数据的才去拉）。</summary>
+    /// <summary>四页互斥切换；返回 true 表示真的换了页（需要拉数据的才去拉）。</summary>
     private bool SwitchTo(string page)
     {
         if (_page == page) return false;
         _page = page;
 
+        DashboardPane.Visibility = page == "dashboard" ? Visibility.Visible : Visibility.Collapsed;
         MaintenancePane.Visibility = page == "maintain" ? Visibility.Visible : Visibility.Collapsed;
         AttendancePane.Visibility = page == "attendance" ? Visibility.Visible : Visibility.Collapsed;
         ServicePane.Visibility = page == "service" ? Visibility.Visible : Visibility.Collapsed;
 
+        NavDash.Style = (Style)FindResource(page == "dashboard" ? "NavItemActive" : "NavItem");
         NavMaintain.Style = (Style)FindResource(page == "maintain" ? "NavItemActive" : "NavItem");
         NavAttendance.Style = (Style)FindResource(page == "attendance" ? "NavItemActive" : "NavItem");
         NavService.Style = (Style)FindResource(page == "service" ? "NavItemActive" : "NavItem");
 
-        var target = page == "attendance" ? (UIElement)AttendancePane
+        var target = page == "dashboard" ? (UIElement)DashboardPane
+            : page == "attendance" ? AttendancePane
             : page == "service" ? ServicePane
             : MaintenancePane;
         FadeIn(target);
@@ -710,20 +734,6 @@ public partial class MainWindow : Window
     }
 
     // ---------- 杂项 ----------
-
-    private void OpenBackupDir_Click(object sender, RoutedEventArgs e)
-    {
-        if (_current is null) return;
-        var dir = BackupService.ResolveDirectory(_config, _current);
-        Directory.CreateDirectory(dir);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
-    }
-
-    private void OpenLogDir_Click(object sender, RoutedEventArgs e)
-    {
-        Directory.CreateDirectory(_logDirectory);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_logDirectory}\"") { UseShellExecute = true });
-    }
 
     private void SetStatus(string text) => StatusText.Text = text;
 

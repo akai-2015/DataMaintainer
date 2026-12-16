@@ -53,13 +53,18 @@
                     <TextBlock Text="工作区" Foreground="#4E6280" FontSize="10.5" FontWeight="SemiBold"
                                Margin="14,0,0,8" />
 
-                    <Button x:Name="NavMaintain" AutomationProperties.Name="数据维护" Style="{StaticResource NavItemActive}" Click="NavMaintain_Click">
+                    <Button x:Name="NavDash" AutomationProperties.Name="仪表盘" Style="{StaticResource NavItemActive}"
+                            Click="NavDash_Click">
+                        <TextBlock Text="仪表盘" Foreground="#FFFFFF" />
+                    </Button>
+
+                    <Button x:Name="NavMaintain" AutomationProperties.Name="数据维护" Style="{StaticResource NavItem}" Click="NavMaintain_Click">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="数据维护" Foreground="#FFFFFF" />
+                            <TextBlock Text="数据维护" Foreground="#B8C6D8" />
                             <TextBlock x:Name="NavMaintainBadge" Grid.Column="1" Text="" FontSize="10.5"
                                        Foreground="#8FA6C4" VerticalAlignment="Center" />
                         </Grid>
@@ -95,8 +100,6 @@
 
                     <TextBlock Text="工具" Foreground="#4E6280" FontSize="10.5" FontWeight="SemiBold"
                                Margin="14,18,0,8" />                    <Button Content="设置…" Style="{StaticResource NavSub}" Click="OpenSettings_Click" />
-                    <Button Content="备份目录" Style="{StaticResource NavSub}" Click="OpenBackupDir_Click" />
-                    <Button Content="运行日志" Style="{StaticResource NavSub}" Click="OpenLogDir_Click" />
                     <Button x:Name="UpgradeButton" Content="检查升级" Style="{StaticResource NavSub}"
                             Click="Upgrade_Click"
                             ToolTip="对比 GitHub 上的最新版本，有新版本就自动下载、替换并重启，不用填任何参数" />
@@ -106,8 +109,11 @@
 
         <!-- ==================== 右侧内容 ==================== -->
         <Grid Grid.Column="1">
+            <!-- 页 0：仪表盘 -->
+            <views:DashboardView x:Name="DashboardPane" />
+
             <!-- 页 1：数据维护 -->
-            <Grid x:Name="MaintenancePane" Margin="20,18,20,16">
+            <Grid x:Name="MaintenancePane" Margin="20,18,20,16" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />

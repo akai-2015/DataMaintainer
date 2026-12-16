@@ -51,14 +51,42 @@ public sealed class WebSettings
     /// <summary>MCP 接口开关。</summary>
     public bool McpEnabled { get; set; } = true;
 
-    /// <summary>MCP 访问令牌；留空则不校验（只在可信局域网里这样用）。</summary>
+    /// <summary>MCP 访问令牌（旧字段，单个）；新建的多令牌都在 McpTokens 里。留空表示不校验。</summary>
     public string McpToken { get; set; } = "";
+
+    /// <summary>MCP 访问令牌清单：可以给不同客户端各发一个，删掉某个不影响其它。</summary>
+    public List<McpTokenEntry> McpTokens { get; set; } = new();
+
+    /// <summary>把旧字段和新清单合成一份有效令牌列表（去空去重）。</summary>
+    public List<string> ActiveTokens()
+    {
+        var list = new List<string>();
+        if (!string.IsNullOrWhiteSpace(McpToken)) list.Add(McpToken.Trim());
+        foreach (var t in McpTokens)
+        {
+            var v = t.Token?.Trim() ?? "";
+            if (v.Length > 0 && !list.Contains(v)) list.Add(v);
+        }
+        return list;
+    }
 
     /// <summary>加班单网页开关。</summary>
     public bool OvertimeEnabled { get; set; } = true;
 
     /// <summary>加班单网页所在库（留空就用考勤库）。</summary>
     public string OvertimeConnectionString { get; set; } = "";
+}
+
+/// <summary>一条 MCP 访问令牌：给哪个客户端用、什么时候建的。</summary>
+public sealed class McpTokenEntry
+{
+    /// <summary>给谁用的（豆包 / Cherry Studio / 张三的电脑…），只是方便认。</summary>
+    public string Name { get; set; } = "";
+
+    public string Token { get; set; } = "";
+
+    /// <summary>创建时间 yyyy-MM-dd HH:mm。</summary>
+    public string Created { get; set; } = "";
 }
 
 /// <summary>考勤与采集：5 台中控考勤机的探活与打卡读取。</summary>

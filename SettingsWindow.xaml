@@ -231,6 +231,17 @@
 
                                 <Border Height="1" Background="{StaticResource Divider}" Margin="0,0,0,12" />
 
+                                <TextBlock Text="目录" Style="{StaticResource FieldLabel}" Margin="0,0,0,6" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="打开备份目录" Click="OpenBackupDir_Click" MinWidth="120" />
+                                    <Button Content="打开运行日志" Click="OpenLogDir_Click" MinWidth="120"
+                                            Margin="8,0,0,0" />
+                                </StackPanel>
+                                <TextBlock x:Name="DirHint" Style="{StaticResource Hint}" Margin="0,7,0,0"
+                                           TextWrapping="Wrap" Text="备份在 程序目录\Backups\目标名；日志在 程序目录\logs。" />
+
+                                <Border Height="1" Background="{StaticResource Divider}" Margin="0,12,0,12" />
+
                                 <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,4"
                                            Text="备份命名：目标名_yyyyMMdd_HHmmss.bak（Access 为 .mdb），超出保留份数按时间从旧到新清理。" />
                                 <TextBlock Style="{StaticResource Hint}"

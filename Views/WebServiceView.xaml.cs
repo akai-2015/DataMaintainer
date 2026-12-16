@@ -60,14 +60,16 @@ public partial class WebServiceView : UserControl
 
         McpUrlBox.Text = $"http://{ip}:{port}/mcp";
         OtUrlBox.Text = $"http://{ip}:{port}/ot";
-        var authLine = string.IsNullOrWhiteSpace(w.McpToken) ? "" : $",\"headers\":{{\"Authorization\":\"Bearer {w.McpToken}\"}}";
+        var tokens = w.ActiveTokens();
+        var first = tokens.Count > 0 ? tokens[0] : "";
+        var authLine = string.IsNullOrWhiteSpace(first) ? "" : $",\"headers\":{{\"Authorization\":\"Bearer {first}\"}}";
         JsonBox.Text = "{\n  \"mcpServers\": {\n    \"data-maintainer\": {\n" +
                        $"      \"url\": \"http://{ip}:{port}/mcp\"{authLine}\n" +
                        "    }\n  }\n}";
 
         ToolValue.Text = w.McpEnabled ? McpTools.Describe().Length.ToString() : "关";
-        TokenHint.Text = string.IsNullOrWhiteSpace(w.McpToken) ? "口令：不校验" : "口令：已开启";
-        TokenBox.Text = string.IsNullOrWhiteSpace(w.McpToken) ? "（未设置 · 不校验）" : w.McpToken;
+        TokenHint.Text = tokens.Count == 0 ? "令牌：不校验" : $"令牌：{tokens.Count} 个";
+        RefreshTokenList();
 
         RefreshCalls();
 
@@ -145,19 +147,91 @@ public partial class WebServiceView : UserControl
     private void CopyMcp_Click(object sender, RoutedEventArgs e) => Copy(McpUrlBox.Text);
     private void CopyOt_Click(object sender, RoutedEventArgs e) => Copy(OtUrlBox.Text);
     private void CopyJson_Click(object sender, RoutedEventArgs e) => Copy(JsonBox.Text);
-    private void CopyToken_Click(object sender, RoutedEventArgs e) => Copy(_config?.Web.McpToken ?? "");
 
-    /// <summary>生成访问口令：写进配置 → 重启服务 → 刷新页面（JSON 会自动带上 Bearer）。</summary>
-    private async void GenToken_Click(object sender, RoutedEventArgs e)
+    /// <summary>令牌列表：名称 / 脱敏令牌 / 创建时间，每行带复制、重置、删除。</summary>
+    private void RefreshTokenList()
     {
-        if (_config is null || _log is null || _host is null || _busy) return;
+        if (_config is null) return;
+
+        // 老配置里只有一个令牌（McpToken）：第一次打开这页时搬进清单，免得两套并存
+        if (_config.Web.McpTokens.Count == 0 && !string.IsNullOrWhiteSpace(_config.Web.McpToken))
+        {
+            _config.Web.McpTokens.Add(new DataMaintainer.Models.McpTokenEntry
+            {
+                Name = "默认令牌（旧）",
+                Token = _config.Web.McpToken.Trim(),
+                Created = "迁移于 " + DateTime.Now.ToString("yyyy-MM-dd HH:mm")
+            });
+            _config.Web.McpToken = "";
+            try { ConfigService.Save(_config); }
+            catch (Exception ex) { _log?.Write("[服务] 迁移旧令牌失败：" + ex.Message); }
+        }
+
+        var list = _config.Web.McpTokens.Select(t => new
+        {
+            t.Name,
+            t.Token,
+            t.Created,
+            Mask = WebHostService.MaskToken(t.Token)
+        }).ToList();
+
+        TokenList.ItemsSource = null;
+        TokenList.ItemsSource = list;
+        TokenEmpty.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TokenCountText.Text = list.Count == 0 ? "" : $"共 {list.Count} 个";
+        TokenState.Text = list.Count == 0
+            ? "不校验 · 任何客户端都能调（只建议本机这样用）"
+            : "已开启 · 请求头必须带 Authorization: Bearer <令牌>";
+        TokenState.Foreground = (Brush)FindResource(list.Count == 0 ? "TextMuted" : "Success");
+    }
+
+    /// <summary>复制某一行令牌的全文。</summary>
+    private void CopyRowToken_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not { } row) return;
+        var token = row.GetType().GetProperty("Token")?.GetValue(row)?.ToString() ?? "";
+        if (token.Length == 0) return;
+        Copy(token);
+        StatusText.Text = $"{DateTime.Now:HH:mm:ss}  已复制令牌（{token.Length} 位）到剪贴板";
+    }
+
+    /// <summary>重置某一行：换一个新令牌，旧的立刻失效。</summary>
+    private async void ResetRowToken_Click(object sender, RoutedEventArgs e)
+    {
+        if (_config is null || _host is null || _log is null || _busy) return;
+        if ((sender as FrameworkElement)?.DataContext is not { } row) return;
+        var token = row.GetType().GetProperty("Token")?.GetValue(row)?.ToString() ?? "";
+        var entry = _config.Web.McpTokens.FirstOrDefault(t => t.Token == token);
+        if (entry is null) return;
+
+        entry.Token = WebHostService.NewToken();
+        entry.Created = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+        await SaveAndRestartAsync($"「{entry.Name}」的令牌已换新，旧的立即失效");
+        Copy(entry.Token);
+    }
+
+    /// <summary>删除某一行的令牌。</summary>
+    private async void DelRowToken_Click(object sender, RoutedEventArgs e)
+    {
+        if (_config is null || _host is null || _log is null || _busy) return;
+        if ((sender as FrameworkElement)?.DataContext is not { } row) return;
+        var token = row.GetType().GetProperty("Token")?.GetValue(row)?.ToString() ?? "";
+        var entry = _config.Web.McpTokens.FirstOrDefault(t => t.Token == token);
+        if (entry is null) return;
+
+        _config.Web.McpTokens.Remove(entry);
+        await SaveAndRestartAsync($"已删除令牌「{entry.Name}」");
+    }
+
+    /// <summary>保存配置并重启服务，让令牌改动立即生效。</summary>
+    private async Task SaveAndRestartAsync(string message)
+    {
+        if (_config is null || _host is null || _log is null) return;
         _busy = true;
         try
         {
-            _config.Web.McpToken = WebHostService.NewToken();
             ConfigService.Save(_config);
-            _log.Write("[服务] MCP 口令已更新");
-
+            _log.Write("[服务] " + message);
             if (_host.Running)
             {
                 await _host.StopAsync();
@@ -166,15 +240,39 @@ public partial class WebServiceView : UserControl
         }
         catch (Exception ex)
         {
-            _log?.Write("[服务] 生成口令失败：" + ex.Message);
+            _log.Write("[服务] 令牌改动失败：" + ex.Message);
         }
         finally
         {
             _busy = false;
         }
         await RefreshAsync();
-        Copy(_config.Web.McpToken);
-        StatusText.Text = $"{DateTime.Now:HH:mm:ss}  已生成新口令并复制到剪贴板";
+        StatusText.Text = $"{DateTime.Now:HH:mm:ss}  {message}";
+    }
+
+    /// <summary>新建一个令牌：写配置 → 重启服务 → 复制到剪贴板。</summary>
+    private async void GenToken_Click(object sender, RoutedEventArgs e)
+    {
+        if (_config is null || _log is null || _host is null || _busy) return;
+
+        var name = string.IsNullOrWhiteSpace(NewTokenNameBox.Text)
+            ? $"令牌 {_config.Web.McpTokens.Count + 1}"
+            : NewTokenNameBox.Text.Trim();
+
+        var entry = new DataMaintainer.Models.McpTokenEntry
+        {
+            Name = name,
+            Token = WebHostService.NewToken(),
+            Created = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
+        };
+        _config.Web.McpTokens.Add(entry);
+        // 新方案只走清单；旧单令牌字段清掉，避免两份同时生效搞混
+        _config.Web.McpToken = "";
+        NewTokenNameBox.Text = "";
+
+        await SaveAndRestartAsync($"已新建令牌「{name}」");
+        Copy(entry.Token);
+        StatusText.Text = $"{DateTime.Now:HH:mm:ss}  已新建令牌「{name}」并复制到剪贴板";
     }
 
     private void RefreshCalls_Click(object sender, RoutedEventArgs e) => RefreshCalls();

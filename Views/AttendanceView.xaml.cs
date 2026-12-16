@@ -161,13 +161,13 @@ public partial class AttendanceView : UserControl
         FilterBadOnlyButton.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
         Legend.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
 
-        TabPunch.Background = _summaryMode ? Brushes.Transparent : (Brush)FindResource("AccentSoft");
-        TabPunch.Foreground = (Brush)FindResource(_summaryMode ? "TextSoft" : "Accent");
-        TabPunch.FontWeight = _summaryMode ? FontWeights.Normal : FontWeights.SemiBold;
-
-        TabSummary.Background = _summaryMode ? (Brush)FindResource("AccentSoft") : Brushes.Transparent;
-        TabSummary.Foreground = (Brush)FindResource(_summaryMode ? "Accent" : "TextSoft");
-        TabSummary.FontWeight = _summaryMode ? FontWeights.SemiBold : FontWeights.Normal;
+        // 左侧菜单栏：选中的一条挂 Tag=on（模板里画蓝色左条 + 浅蓝底）
+        RailPunch.Tag = _summaryMode ? null : "on";
+        RailSummary.Tag = _summaryMode ? "on" : null;
+        RailPunchTitle.FontWeight = _summaryMode ? FontWeights.Normal : FontWeights.SemiBold;
+        RailSummaryTitle.FontWeight = _summaryMode ? FontWeights.SemiBold : FontWeights.Normal;
+        RailPunch.Foreground = (Brush)FindResource(_summaryMode ? "TextSoft" : "Accent");
+        RailSummary.Foreground = (Brush)FindResource(_summaryMode ? "Accent" : "TextSoft");
 
         FilterBadOnlyButton.Content = _badOnly ? "显示全部" : "只看异常";
     }
@@ -446,6 +446,7 @@ public partial class AttendanceView : UserControl
             PunchCountText.Text = rows.Count == 0
                 ? $"{FormatDay(day)} 没有打卡数据"
                 : $"{FormatDay(day)} · 共 {rows.Count:N0} 条（最多显示 500 条）";
+            RailPunchSub.Text = rows.Count == 0 ? FormatDay(day) : $"{rows.Count:N0} 条 · 单日";
         }
         catch (Exception ex)
         {
@@ -507,6 +508,7 @@ public partial class AttendanceView : UserControl
         if (_summary.Count == 0)
         {
             PunchCountText.Text = "所选区间没有打卡数据";
+            RailSummarySub.Text = "暂无数据";
             return;
         }
 
@@ -514,6 +516,7 @@ public partial class AttendanceView : UserControl
         var totalHours = _summary.Sum(r => r.Hours);
         var bad = _summary.Count(r => r.Abnormal);
         var pending = _summary.Count(r => r.State == "进行中");
+        RailSummarySub.Text = $"{_summary.Count:N0} 人日";
         PunchCountText.Text =
             $"处理 {_summary.Count:N0} 人日 · 出勤 {persons:N0} 人 · 工时合计 {totalHours:N1} h · 异常 {bad:N0} 条"
             + (pending > 0 ? $" · 进行中 {pending:N0}" : "")

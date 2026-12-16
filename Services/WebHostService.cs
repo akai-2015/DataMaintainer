@@ -213,6 +213,15 @@ public sealed class WebHostService
         return Convert.ToBase64String(bytes).Replace("+", "").Replace("/", "").Replace("=", "");
     }
 
+    /// <summary>界面上只显示头尾，中间打星号：ABCD****WXYZ。</summary>
+    public static string MaskToken(string? token)
+    {
+        var t = (token ?? "").Trim();
+        if (t.Length == 0) return "（空）";
+        if (t.Length <= 8) return new string('*', t.Length);
+        return $"{t[..4]}{new string('*', Math.Min(10, t.Length - 8))}{t[^4..]}";
+    }
+
     private static string ResolveOtCs(AppConfig config)
     {
         if (!string.IsNullOrWhiteSpace(config.Web.OvertimeConnectionString))
@@ -231,11 +240,12 @@ public sealed class WebHostService
             if (Config is not { Web.McpEnabled: true })
                 return Results.Json(RpcError(null, -32000, "MCP 未启用"), JsonOpts);
 
-            var token = Config.Web.McpToken;
-            if (!string.IsNullOrWhiteSpace(token))
+            var tokens = Config.Web.ActiveTokens();
+            if (tokens.Count > 0)
             {
-                var auth = ctx.Request.Headers.Authorization.ToString();
-                if (!string.Equals(auth, "Bearer " + token, StringComparison.Ordinal))
+                var auth = ctx.Request.Headers.Authorization.ToString().Trim();
+                var ok = tokens.Any(t => string.Equals(auth, "Bearer " + t, StringComparison.Ordinal));
+                if (!ok)
                     return Results.Json(RpcError(null, -32001, "令牌不对"), JsonOpts, statusCode: 401);
             }
 
