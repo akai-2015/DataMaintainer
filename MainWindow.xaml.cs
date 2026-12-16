@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using DataMaintainer.Models;
 using DataMaintainer.Services;
@@ -15,6 +16,13 @@ public partial class MainWindow : Window
     private readonly LogService _log;
     private readonly RunnerService _runner;
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    /// <summary>考勤全局定时：每分钟检查一次是否到点（切到任何页面都照常跑）。</summary>
+    private readonly DispatcherTimer _attTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private int _attMinutes;
+    private bool _attBusy;
+    private DateTime? _lastProbeAt;
+    private DateTime? _lastCollectAt;
 
     private TargetConfig? _current;
     private bool _loading;
@@ -57,13 +65,20 @@ public partial class MainWindow : Window
         Title = $"数据维护助手 · SQL Server / Access  v{UpdateService.VersionText}";
         NavVersion.Text = $"v{UpdateService.VersionText}";
         AttendancePane.Attach(_config, _log);
+        AttendancePane.ScheduleChanged += UpdateAttendanceScheduleHint;
         RefreshTargetCombo(0);
         _tick.Tick += Tick_Tick;
         _tick.Start();
+        _attTimer.Tick += AttTimer_Tick;
+        UpdateAttendanceScheduleHint();
+
+        // 定时采集开着就先跑一次，不用等第一个整分钟
+        if (_config.Attendance.AutoRefresh)
+            Dispatcher.BeginInvoke(new Action(async () => await RunScheduledCollectAsync()), DispatcherPriority.ApplicationIdle);
         Closing += (_, _) =>
         {
             _tick.Stop();
-            AttendancePane.Deactivate();
+            _attTimer.Stop();
         };
 
         _log.Write($"程序启动，配置文件：{ConfigService.ConfigPath}");
@@ -129,6 +144,10 @@ public partial class MainWindow : Window
             ? $"目标：{_current?.Name ?? "—"} · 设备 {attendance.Devices.Count} 台"
             : $"目标：{_current?.Name ?? "—"}";
         NavTargetText.ToolTip = NavTargetText.Text;
+
+        InfoType.Text = _current is null ? "—" : (_current.IsAccess ? "Access 文件" : "SQL Server");
+        InfoTasks.Text = _current is null ? "—" : $"{_current.Tasks.Count} 个";
+        InfoKeep.Text = $"{_config.KeepBackups} 份";
     }
 
     /// <summary>按钮下面那两行说明，随目标自动换。</summary>
@@ -198,6 +217,10 @@ public partial class MainWindow : Window
 
         _log.Write("设置已保存。" + Environment.NewLine + $"  → {ConfigService.ConfigPath}");
         RefreshTargetCombo(0);
+        AttendancePane.Attach(_config, _log);
+        _lastProbeAt = null;
+        _lastCollectAt = null;
+        UpdateAttendanceScheduleHint();
         SetStatus("设置已保存");
         SetBusy(_busy, null);
     }
@@ -472,11 +495,11 @@ public partial class MainWindow : Window
         if (!_attendanceActive) return;
         _attendanceActive = false;
 
-        AttendancePane.Deactivate();
         AttendancePane.Visibility = Visibility.Collapsed;
         MaintenancePane.Visibility = Visibility.Visible;
-        NavMaintain.Style = (Style)FindResource("NavButtonActive");
-        NavAttendance.Style = (Style)FindResource("NavButton");
+        NavMaintain.Style = (Style)FindResource("NavItemActive");
+        NavAttendance.Style = (Style)FindResource("NavItem");
+        FadeIn(MaintenancePane);
     }
 
     private async void NavAttendance_Click(object sender, RoutedEventArgs e)
@@ -486,10 +509,129 @@ public partial class MainWindow : Window
 
         MaintenancePane.Visibility = Visibility.Collapsed;
         AttendancePane.Visibility = Visibility.Visible;
-        NavAttendance.Style = (Style)FindResource("NavButtonActive");
-        NavMaintain.Style = (Style)FindResource("NavButton");
+        NavAttendance.Style = (Style)FindResource("NavItemActive");
+        NavMaintain.Style = (Style)FindResource("NavItem");
+        FadeIn(AttendancePane);
 
         await AttendancePane.ActivateAsync();
+    }
+
+    /// <summary>切页时 160ms 淡入，不打断操作。</summary>
+    private static void FadeIn(UIElement element)
+    {
+        element.Opacity = 0;
+        element.BeginAnimation(UIElement.OpacityProperty,
+            new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160))
+            {
+                EasingFunction = new System.Windows.Media.Animation.CubicEase
+                {
+                    EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut
+                }
+            });
+    }
+
+    // ---------- 考勤定时（全局，与当前页面无关） ----------
+
+    private void UpdateAttendanceScheduleHint()
+    {
+        var a = _config.Attendance;
+        if (a.AutoRefresh)
+        {
+            _attTimer.Start();
+            NavScheduleDot.Fill = new SolidColorBrush(Color.FromRgb(0x3F, 0x8C, 0xFF));
+            NavScheduleText.Text = $"定时采集 · 检测 {a.ProbeMinutes}′ / 采集 {a.PullMinutes}′";
+        }
+        else
+        {
+            _attTimer.Stop();
+            NavScheduleDot.Fill = new SolidColorBrush(Color.FromRgb(0x39, 0x4B, 0x63));
+            NavScheduleText.Text = "定时任务未启用";
+        }
+    }
+
+    private async void AttTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_attBusy) return;
+        var a = _config.Attendance;
+        if (!a.AutoRefresh) return;
+
+        _attMinutes++;
+
+        var now = DateTime.Now;
+        var probeDue = _lastProbeAt is null || (now - _lastProbeAt.Value).TotalMinutes >= Math.Max(1, a.ProbeMinutes);
+        var collectDue = _lastCollectAt is null || (now - _lastCollectAt.Value).TotalMinutes >= Math.Max(1, a.PullMinutes);
+
+        if (collectDue)
+        {
+            await RunScheduledCollectAsync();
+        }
+        else if (probeDue)
+        {
+            await RunScheduledProbeAsync();
+        }
+    }
+
+    private async Task RunScheduledProbeAsync()
+    {
+        _attBusy = true;
+        try
+        {
+            var outcome = await AttendanceService.ProbeOnceAsync(_config, true, CancellationToken.None);
+            _lastProbeAt = DateTime.Now;
+            var online = outcome.Probes.Count(x => x.Online);
+            UpdateAttendanceBadge(online, outcome.Probes.Count);
+            AttendancePane.OnExternalRun("检测", outcome.Run.Message);
+            _log.Write("[考勤] 定时检测：" + outcome.Run.Message);
+        }
+        catch (Exception ex)
+        {
+            _log.Write("[考勤] 定时检测失败：" + ex.Message);
+        }
+        finally
+        {
+            _attBusy = false;
+        }
+    }
+
+    private async Task RunScheduledCollectAsync()
+    {
+        _attBusy = true;
+        try
+        {
+            var outcome = await AttendanceService.CollectOnceAsync(_config, "采集(定时)", CancellationToken.None);
+            _lastCollectAt = DateTime.Now;
+            _lastProbeAt = DateTime.Now;
+
+            var online = outcome.Probes.Count(x => x.Online);
+            UpdateAttendanceBadge(online, outcome.Probes.Count);
+            AttendancePane.OnExternalRun("采集", outcome.Run.Message);
+            _log.Write("[考勤] 定时采集：" + outcome.Run.Message);
+        }
+        catch (Exception ex)
+        {
+            _log.Write("[考勤] 定时采集失败：" + ex.Message);
+        }
+        finally
+        {
+            _attBusy = false;
+        }
+    }
+
+    private void UpdateAttendanceBadge(int online, int total)
+    {
+        if (total <= 0)
+        {
+            NavAttendanceBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+        NavAttendanceBadge.Visibility = Visibility.Visible;
+        NavAttendanceBadgeText.Text = $"{online}/{total}";
+        NavAttendanceBadge.Background = new SolidColorBrush(online == total
+            ? Color.FromRgb(0x14, 0x3A, 0x2E)
+            : Color.FromRgb(0x3F, 0x24, 0x24));
+        NavAttendanceBadgeText.Foreground = new SolidColorBrush(online == total
+            ? Color.FromRgb(0x74, 0xD6, 0xAE)
+            : Color.FromRgb(0xF3, 0xA3, 0xA3));
     }
 
     // ---------- 杂项 ----------
@@ -525,3 +667,4 @@ public partial class MainWindow : Window
         UpgradeButton.IsEnabled = !busy && !_checkingUpdate;
     }
 }
+
