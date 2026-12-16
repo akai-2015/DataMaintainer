@@ -19,6 +19,7 @@ public partial class AttendanceView : UserControl
     private List<AttendanceService.DaySummaryRow> _summary = new();
     private bool _summaryMode;
     private bool _badOnly;
+    private bool _suppressRangeReload;
 
     public AttendanceView()
     {
@@ -56,15 +57,19 @@ public partial class AttendanceView : UserControl
         }
     }
 
-    /// <summary>主窗口的全局定时跑完后回调：本页可见就刷新一遍。</summary>
+    /// <summary>主窗口的全局定时跑完后回调：本页可见就刷新一遍，采集完成则顺手做一次处理。</summary>
     public void OnExternalRun(string kind, string status)
     {
         LoadRuns();
-        if (IsVisible)
-        {
-            PushStatus(status);
-            if (kind == "采集") _ = RefreshAllAsync();
-        }
+        if (IsVisible) PushStatus(status);
+        if (kind == "采集") _ = ScheduledProcessAsync();
+    }
+
+    private async Task ScheduledProcessAsync()
+    {
+        await LoadStatsAsync();
+        await AutoProcessAsync("定时采集");
+        RefreshScheduleHint();
     }
 
     private async Task RefreshAllAsync()
@@ -83,6 +88,8 @@ public partial class AttendanceView : UserControl
         ScheduleText.Text = a.AutoRefresh
             ? $"定时任务：检测 {a.ProbeMinutes}′ / 采集 {a.PullMinutes}′"
             : "定时未启用";
+        if (a.AutoProcess)
+            ScheduleText.Text += $"  ·  采集后处理 {Math.Clamp(a.ProcessDays, 1, 31)} 天";
         ScheduleText.Foreground = (Brush)FindResource(a.AutoRefresh ? "Success" : "TextMuted");
 
         var on = AttendanceService.ParseClock(a.ShiftStart, 8 * 60);
@@ -125,6 +132,7 @@ public partial class AttendanceView : UserControl
 
     private async void RangePicker_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_suppressRangeReload) return;
         if (IsLoaded && _config is not null && _summaryMode) await LoadSummaryAsync();
     }
 
@@ -175,6 +183,55 @@ public partial class AttendanceView : UserControl
     {
         if (_summaryMode) await LoadSummaryAsync();
         else await LoadPunchesAsync();
+    }
+
+    /// <summary>
+    /// 采集完成后的处理：按设置的覆盖天数（含当天）重新折一遍「人 × 日」考勤，直接切到汇总页给结果。
+    /// 只读 timer_original_rec / emp / emp_dept，不写 HR 任何表；入账仍由人来做。
+    /// </summary>
+    public async Task AutoProcessAsync(string trigger)
+    {
+        if (_config is null || !_config.Attendance.AutoProcess) return;
+
+        var days = Math.Clamp(_config.Attendance.ProcessDays, 1, 31);
+        var to = DateTime.Today;
+        var from = to.AddDays(-(days - 1));
+
+        _suppressRangeReload = true;
+        FromPicker.SelectedDate = from;
+        ToPicker.SelectedDate = to;
+        _suppressRangeReload = false;
+
+        if (!_summaryMode)
+        {
+            _summaryMode = true;
+            ApplyTabVisual();
+        }
+
+        await LoadSummaryAsync();
+        if (_summary.Count == 0) return;
+
+        var bad = _summary.Count(r => r.Abnormal);
+        var pending = _summary.Count(r => r.State == "进行中");
+        var persons = _summary.Select(r => string.IsNullOrWhiteSpace(r.Card) ? r.Name : r.Card).Distinct().Count();
+        var hours = _summary.Sum(r => r.Hours);
+
+        var msg = $"{from:MM-dd}~{to:MM-dd} 处理 {_summary.Count:N0} 人日 / 出勤 {persons:N0} 人 / " +
+                  $"工时 {hours:N1} h / 异常 {bad:N0} 条" + (pending > 0 ? $" / 进行中 {pending:N0}" : "");
+        PushStatus($"采集后处理完成（{trigger}）：{msg}");
+        _log?.Write("[考勤] 采集后处理：" + msg);
+
+        AttendanceService.AppendRun(new AttendanceService.RunRow
+        {
+            At = DateTime.Now.ToString("MM-dd HH:mm:ss"),
+            Kind = "处理",
+            Total = 0,
+            Online = 0,
+            Rows = _summary.Count,
+            Ok = true,
+            Message = msg
+        });
+        LoadRuns();
     }
 
     // ---------- 检测 ----------
@@ -249,6 +306,7 @@ public partial class AttendanceView : UserControl
             RunHint.Text = outcome.Run.Message;
             LoadRuns();
             await ReloadCurrentAsync();
+            await AutoProcessAsync("手动采集");
 
             PushStatus("采集完成：" + outcome.Run.Message);
             _log?.Write("[考勤] 采集完成：" + outcome.Run.Message);
