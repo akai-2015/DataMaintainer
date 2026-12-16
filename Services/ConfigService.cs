@@ -78,6 +78,7 @@ public static class ConfigService
         target.CommandTimeoutSeconds = source.CommandTimeoutSeconds;
         target.AuthCode = source.AuthCode;
         target.Update = source.Update;
+        target.Attendance = source.Attendance;
 
         target.Targets.Clear();
         target.Targets.AddRange(source.Targets);
@@ -91,6 +92,11 @@ public static class ConfigService
         if (string.IsNullOrWhiteSpace(cfg.BackupRoot)) cfg.BackupRoot = "Backups";
         cfg.Targets ??= new List<TargetConfig>();
         cfg.Update ??= new UpdateSettings();
+        cfg.Attendance ??= new AttendanceSettings();
+        cfg.Attendance.Devices ??= new List<AttDevice>();
+        if (cfg.Attendance.ProbeMinutes <= 0) cfg.Attendance.ProbeMinutes = 5;
+        if (cfg.Attendance.PullMinutes <= 0) cfg.Attendance.PullMinutes = 10;
+        if (cfg.Attendance.ProbeTimeoutMs <= 0) cfg.Attendance.ProbeTimeoutMs = 2500;
 
         foreach (var t in cfg.Targets)
         {
