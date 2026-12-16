@@ -3,119 +3,90 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:DataMaintainer.Views"
         Title="数据维护助手 · SQL Server / Access"
-        Height="760" Width="1320" MinHeight="660" MinWidth="1120"
+        Height="780" Width="1340" MinHeight="680" MinWidth="1140"
         WindowStartupLocation="CenterScreen"
         Icon="Assets/logo.ico"
         FontFamily="Microsoft YaHei UI" FontSize="13"
-        Background="#F4F6F9">
-
-    <Window.Resources>
-        <!-- 左侧菜单按钮 -->
-        <Style x:Key="NavButton" TargetType="Button">
-            <Setter Property="Height" Value="40" />
-            <Setter Property="Margin" Value="0,0,0,4" />
-            <Setter Property="Foreground" Value="#C3D0E0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="FontSize" Value="13.5" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Padding" Value="16,0" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border x:Name="Bar" Width="3" Height="16" Background="Transparent" CornerRadius="2"
-                                        Margin="0,0,10,0" />
-                                <ContentPresenter Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Left" />
-                            </Grid>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#1B2740" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="NavButtonActive" TargetType="Button" BasedOn="{StaticResource NavButton}">
-            <Setter Property="Background" Value="#1E2B42" />
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="6"
-                                Padding="{TemplateBinding Padding}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border Width="3" Height="16" Background="#4C9BFF" CornerRadius="2" Margin="0,0,10,0" />
-                                <ContentPresenter Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Left" />
-                            </Grid>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="NavSub" TargetType="Button" BasedOn="{StaticResource NavButton}">
-            <Setter Property="Height" Value="32" />
-            <Setter Property="FontSize" Value="12.5" />
-            <Setter Property="Foreground" Value="#93A3B8" />
-            <Setter Property="Padding" Value="16,0" />
-        </Style>
-    </Window.Resources>
+        Background="{StaticResource Bg}"
+        UseLayoutRounding="True">
 
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="200" />
+            <ColumnDefinition Width="212" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- ==================== 左侧菜单 ==================== -->
-        <Border Grid.Column="0" Background="#111A2B">
+        <!-- ==================== 左侧导航 ==================== -->
+        <Border Grid.Column="0" Background="{StaticResource NavBg}">
             <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="16,20,12,18">
-                    <Image Source="Assets/logo.png" Width="34" Height="34" Margin="0,0,10,0"
-                           RenderOptions.BitmapScalingMode="HighQuality" />
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="数据维护助手" Foreground="White" FontSize="14.5" FontWeight="SemiBold" />
-                        <TextBlock Text="HRM 运维工具" Foreground="#7E8FA6" FontSize="11" Margin="0,2,0,0" />
+                <!-- 品牌 -->
+                <Grid DockPanel.Dock="Top" Margin="16,18,14,20">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="38" Height="38" CornerRadius="10" Background="{StaticResource NavPanel}">
+                        <Image Source="Assets/logo.png" Width="30" Height="30" Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="数据维护助手" Foreground="#FFFFFF" FontSize="14.5" FontWeight="SemiBold" />
+                        <TextBlock Text="HRM 运维工作台" Foreground="#69809B" FontSize="10.5" Margin="0,3,0,0" />
                     </StackPanel>
+                </Grid>
+
+                <!-- 底部信息 -->
+                <StackPanel DockPanel.Dock="Bottom" Margin="16,10,16,14">
+                    <Border Height="1" Background="#1B2740" Margin="0,0,0,10" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <Ellipse x:Name="NavScheduleDot" Width="6" Height="6" Fill="#3F8CFF"
+                                 VerticalAlignment="Center" Margin="0,0,6,0" Opacity="0.9" />
+                        <TextBlock x:Name="NavScheduleText" Text="定时任务未启用" Foreground="#7C8FA8" FontSize="10.5"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <TextBlock x:Name="NavTargetText" Text="目标：—" Foreground="#6D8099" FontSize="10.5"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="NavVersion" Text="v1.7.0" Foreground="#546880" FontSize="10.5" Margin="0,4,0,0" />
                 </StackPanel>
 
-                <StackPanel DockPanel.Dock="Bottom" Margin="16,0,16,14">
-                    <Border Height="1" Background="#22314A" Margin="0,0,0,10" />
-                    <TextBlock x:Name="NavVersion" Text="v1.6.0" Foreground="#6D7F96" FontSize="11" />
-                    <TextBlock x:Name="NavTargetText" Text="目标：—" Foreground="#6D7F96" FontSize="11"
-                               Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
-                </StackPanel>
+                <StackPanel Margin="12,0,12,0">
+                    <TextBlock Text="工作区" Foreground="#4E6280" FontSize="10.5" FontWeight="SemiBold"
+                               Margin="14,0,0,8" />
 
-                <StackPanel Margin="10,0,10,0">
-                    <TextBlock Text="功能" Foreground="#5E708A" FontSize="11" Margin="16,0,0,6" />
-                    <Button x:Name="NavMaintain" Style="{StaticResource NavButtonActive}" Content="数据维护"
-                            Click="NavMaintain_Click" />
-                    <Button x:Name="NavAttendance" Style="{StaticResource NavButton}" Content="考勤与采集"
-                            Click="NavAttendance_Click" />
+                    <Button x:Name="NavMaintain" Style="{StaticResource NavItemActive}" Click="NavMaintain_Click">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="数据维护" Foreground="#FFFFFF" />
+                            <TextBlock x:Name="NavMaintainBadge" Grid.Column="1" Text="" FontSize="10.5"
+                                       Foreground="#8FA6C4" VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
 
-                    <TextBlock Text="工具" Foreground="#5E708A" FontSize="11" Margin="16,14,0,6" />
+                    <Button x:Name="NavAttendance" Style="{StaticResource NavItem}" Click="NavAttendance_Click">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="考勤与采集" Foreground="#B8C6D8" />
+                            <Border x:Name="NavAttendanceBadge" Grid.Column="1" Background="#1E3A5F" CornerRadius="9"
+                                    Padding="7,1" Visibility="Collapsed">
+                                <TextBlock x:Name="NavAttendanceBadgeText" Text="0/0" FontSize="10" Foreground="#9EC1F0" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                    <TextBlock Text="工具" Foreground="#4E6280" FontSize="10.5" FontWeight="SemiBold"
+                               Margin="14,18,0,8" />
                     <Button Content="设置…" Style="{StaticResource NavSub}" Click="OpenSettings_Click" />
                     <Button Content="备份目录" Style="{StaticResource NavSub}" Click="OpenBackupDir_Click" />
-                    <Button Content="日志" Style="{StaticResource NavSub}" Click="OpenLogDir_Click" />
+                    <Button Content="运行日志" Style="{StaticResource NavSub}" Click="OpenLogDir_Click" />
                     <Button x:Name="UpgradeButton" Content="检查升级" Style="{StaticResource NavSub}"
                             Click="Upgrade_Click"
-                            ToolTip="一键升级：自动对比 GitHub 上的最新版本，有新版本就下载、替换并重启，不用填任何参数" />
+                            ToolTip="对比 GitHub 上的最新版本，有新版本就自动下载、替换并重启，不用填任何参数" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -123,82 +94,162 @@
         <!-- ==================== 右侧内容 ==================== -->
         <Grid Grid.Column="1">
             <!-- 页 1：数据维护 -->
-            <Grid x:Name="MaintenancePane" Margin="14">
+            <Grid x:Name="MaintenancePane" Margin="20,18,20,16">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Border Grid.Row="0" Padding="12,10" Background="White" BorderBrush="#D8DFE8" BorderThickness="1"
-                        CornerRadius="6">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="数据维护" FontSize="16" FontWeight="SemiBold" Foreground="#1F2733" />
-                        <TextBlock Text="先备份再维护，SQL 全部收在设置里" FontSize="11.5" Foreground="#7A8797"
-                                   Margin="10,0,0,0" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Border>
-
-                <WrapPanel Grid.Row="1" Margin="0,10,0,0">
-                    <TextBlock Text="目标" Style="{StaticResource FieldLabel}" Margin="2,0,6,0" Foreground="#5B6876" />
-                    <ComboBox x:Name="TargetCombo" Width="210" Margin="0,0,10,0"
-                              SelectionChanged="TargetCombo_SelectionChanged" />
-                    <Button Content="备份" Click="BackupOnly_Click" ToolTip="只备份，不改任何数据" />
-                    <Button x:Name="StartTimerButton" Content="开始定时" Click="StartTimer_Click" />
-                    <Button x:Name="StopTimerButton" Content="停止定时" Click="StopTimer_Click" IsEnabled="False" />
-                    <Button Content="设置…" Click="OpenSettings_Click" Margin="10,0,8,0" />
-                </WrapPanel>
-
-                <Grid Grid.Row="2" Margin="0,10,0,0">
+                <!-- 页头 -->
+                <Grid Grid.Row="0" Margin="2,0,2,14">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="7*" />
-                        <ColumnDefinition Width="12" />
-                        <ColumnDefinition Width="3*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-
-                    <GroupBox Grid.Column="0" Header=" 维护操作 ">
-                        <StackPanel VerticalAlignment="Top">
-                            <WrapPanel Margin="2,6,0,0">
-                                <Button x:Name="DeleteButton" Content="删 除" Width="160" Height="48" FontSize="15"
-                                        FontWeight="SemiBold" Background="#D93A2B" Foreground="White"
-                                        BorderBrush="#D93A2B" Click="Delete_Click"
-                                        ToolTip="清空预设的表（执行前自动备份）" />
-                                <Button x:Name="ReplaceButton" Content="替 换" Width="160" Height="48" Margin="14,0,0,0"
-                                        FontSize="15" FontWeight="SemiBold" Background="#2F6FED" Foreground="White"
-                                        BorderBrush="#2F6FED" Click="Replace_Click"
-                                        ToolTip="把 app_para 里 soft_ver_auth 的值换成本库的授权码（执行前自动备份）" />
-                            </WrapPanel>
-
-                            <TextBlock x:Name="ActionHint" Margin="2,18,2,0" TextWrapping="Wrap" LineHeight="22"
-                                       Foreground="#5B6876" />
-                        </StackPanel>
-                    </GroupBox>
-
-                    <GroupBox Grid.Column="2" Header=" 运行日志 ">
-                        <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
-                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                 FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
-                                 Background="#0F1720" Foreground="#D7E2EC" BorderThickness="0" />
-                    </GroupBox>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="数据维护" Style="{StaticResource H1}" />
+                        <TextBlock Text="每次执行前自动备份；备份失败立即中止，不会改动数据"
+                                   Style="{StaticResource Caption}" Margin="0,5,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="目标" Style="{StaticResource FieldLabel}" Margin="0,0,8,0" />
+                        <ComboBox x:Name="TargetCombo" Width="216" Margin="0,0,10,0"
+                                  SelectionChanged="TargetCombo_SelectionChanged" />
+                        <Button Content="备份" Click="BackupOnly_Click" ToolTip="只备份，不改任何数据" />
+                        <Button Content="设置…" Click="OpenSettings_Click" />
+                    </StackPanel>
                 </Grid>
 
-                <Border Grid.Row="3" Margin="0,10,0,0" Padding="10,6" Background="White" BorderBrush="#D8DFE8"
-                        BorderThickness="1" CornerRadius="6">
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.55*" />
+                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 维护操作 -->
+                    <Border Grid.Column="0" Style="{StaticResource Card}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top">
+                                <Grid>
+                                    <TextBlock Text="维护操作" Style="{StaticResource H2}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <Button x:Name="StartTimerButton" Content="开始定时" Click="StartTimer_Click"
+                                                Height="28" MinWidth="76" FontSize="12" />
+                                        <Button x:Name="StopTimerButton" Content="停止定时" Click="StopTimer_Click"
+                                                Height="28" MinWidth="76" FontSize="12" IsEnabled="False" Margin="0" />
+                                    </StackPanel>
+                                </Grid>
+                                <Border Height="1" Background="{StaticResource Divider}" Margin="0,12,0,16" />
+                            </StackPanel>
+
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <WrapPanel>
+                                    <Button x:Name="DeleteButton" Style="{StaticResource DangerBtn}" Height="58"
+                                            Width="172" Margin="0,0,12,0" Click="Delete_Click"
+                                            ToolTip="清空预设的表（执行前自动备份）">
+                                        <StackPanel>
+                                            <TextBlock Text="删 除" FontSize="15" FontWeight="SemiBold" Foreground="#FFFFFF"
+                                                       HorizontalAlignment="Center" />
+                                            <TextBlock Text="清空预设表并重置自增" FontSize="10.5" Foreground="#FFE3E3"
+                                                       HorizontalAlignment="Center" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="ReplaceButton" Style="{StaticResource Primary}" Height="58"
+                                            Width="172" Margin="0" Click="Replace_Click"
+                                            ToolTip="把 app_para 里 soft_ver_auth 的值换成本库的授权码（执行前自动备份）">
+                                        <StackPanel>
+                                            <TextBlock Text="替 换" FontSize="15" FontWeight="SemiBold" Foreground="#FFFFFF"
+                                                       HorizontalAlignment="Center" />
+                                            <TextBlock Text="写入本库授权码" FontSize="10.5" Foreground="#DCE8FF"
+                                                       HorizontalAlignment="Center" Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </Button>
+                                </WrapPanel>
+
+                                <Border Grid.Row="1" Margin="0,16,0,0" Padding="14,12" CornerRadius="8"
+                                        Background="#F7FAFF" BorderBrush="#E4EEFF" BorderThickness="1">
+                                    <TextBlock x:Name="ActionHint" TextWrapping="Wrap" LineHeight="22"
+                                               Foreground="#42506A" FontSize="12" />
+                                </Border>
+
+                                <Border Grid.Row="2" Margin="0,16,0,0" Padding="0" Background="Transparent"
+                                        VerticalAlignment="Top">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="目标类型" Style="{StaticResource Caption}" />
+                                            <TextBlock x:Name="InfoType" Text="—" FontSize="13" FontWeight="SemiBold"
+                                                       Margin="0,4,0,0" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="预设动作" Style="{StaticResource Caption}" />
+                                            <TextBlock x:Name="InfoTasks" Text="—" FontSize="13" FontWeight="SemiBold"
+                                                       Margin="0,4,0,0" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="备份保留" Style="{StaticResource Caption}" />
+                                            <TextBlock x:Name="InfoKeep" Text="—" FontSize="13" FontWeight="SemiBold"
+                                                       Margin="0,4,0,0" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- 运行日志 -->
+                    <Border Grid.Column="2" Style="{StaticResource Card}">
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+                                <TextBlock Text="运行日志" Style="{StaticResource H2}" />
+                                <TextBlock Text="logs\yyyyMMdd.log" Style="{StaticResource Caption}"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            </Grid>
+                            <Border Background="#0B1220" CornerRadius="8" Padding="10,8">
+                                <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                         FontFamily="Consolas, Microsoft YaHei UI" FontSize="11.5"
+                                         Background="Transparent" Foreground="#CFDCEA" BorderThickness="0"
+                                         Padding="0" />
+                            </Border>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+
+                <!-- 状态条 -->
+                <Border Grid.Row="2" Margin="0,14,0,0" Style="{StaticResource CardTight}">
                     <Grid>
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="StatusText" Text="就绪" VerticalAlignment="Center" />
-                        <TextBlock x:Name="ScheduleText" Grid.Column="1" Text="定时未启动" Foreground="#7A8797"
-                                   VerticalAlignment="Center" />
+                        <Ellipse Width="7" Height="7" Fill="{StaticResource Success}" VerticalAlignment="Center"
+                                 Margin="2,0,8,0" />
+                        <TextBlock x:Name="StatusText" Grid.Column="1" Text="就绪" VerticalAlignment="Center"
+                                   FontSize="12" Foreground="{StaticResource TextSoft}" />
+                        <TextBlock x:Name="ScheduleText" Grid.Column="2" Text="定时未启动" VerticalAlignment="Center"
+                                   Style="{StaticResource Caption}" />
                     </Grid>
                 </Border>
             </Grid>
 
             <!-- 页 2：考勤与采集 -->
-            <views:AttendanceView x:Name="AttendancePane" Margin="14" Visibility="Collapsed" />
+            <views:AttendanceView x:Name="AttendancePane" Visibility="Collapsed" />
         </Grid>
     </Grid>
 </Window>
+
