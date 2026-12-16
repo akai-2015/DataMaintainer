@@ -22,6 +22,8 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
 
+        NavTarget.IsChecked = true;
+
         _original = config;
         _config = ConfigService.Clone(config);
         TaskList.ItemsSource = _rows;
@@ -41,6 +43,23 @@ public partial class SettingsWindow : Window
             _config.Targets.Add(new TargetConfig { Name = "新目标" });
 
         RefreshTargetCombo(0);
+    }
+
+    // ---------- 分类切换 ----------
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PaneTarget is null) return;
+        if (sender is RadioButton rb && rb.Tag is string pane) ShowPane(pane);
+    }
+
+    private void ShowPane(string pane)
+    {
+        PaneTarget.Visibility = pane == "target" ? Visibility.Visible : Visibility.Collapsed;
+        PaneBackup.Visibility = pane == "backup" ? Visibility.Visible : Visibility.Collapsed;
+        PaneAuth.Visibility = pane == "auth" ? Visibility.Visible : Visibility.Collapsed;
+        PaneAttendance.Visibility = pane == "attendance" ? Visibility.Visible : Visibility.Collapsed;
+        PaneSql.Visibility = pane == "sql" ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------- 目标 ----------
@@ -241,6 +260,7 @@ public partial class SettingsWindow : Window
     private void LoadAttendance()
     {
         var att = _config.Attendance;
+        AutoRefreshCheck.IsChecked = att.AutoRefresh;
         ProbeMinutesBox.Text = att.ProbeMinutes.ToString();
         PullMinutesBox.Text = att.PullMinutes.ToString();
         ProbeTimeoutBox.Text = att.ProbeTimeoutMs.ToString();
@@ -253,6 +273,7 @@ public partial class SettingsWindow : Window
     private void SaveAttendance()
     {
         var att = _config.Attendance;
+        att.AutoRefresh = AutoRefreshCheck.IsChecked == true;
         if (int.TryParse(ProbeMinutesBox.Text.Trim(), out var probe) && probe > 0) att.ProbeMinutes = probe;
         if (int.TryParse(PullMinutesBox.Text.Trim(), out var pull) && pull > 0) att.PullMinutes = pull;
         if (int.TryParse(ProbeTimeoutBox.Text.Trim(), out var ms) && ms >= 200) att.ProbeTimeoutMs = ms;
@@ -298,3 +319,4 @@ public sealed class TaskRow
         _ => "其他"
     };
 }
+
