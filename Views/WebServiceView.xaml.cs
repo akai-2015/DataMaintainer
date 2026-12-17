@@ -62,10 +62,7 @@ public partial class WebServiceView : UserControl
         OtUrlBox.Text = $"http://{ip}:{port}/ot";
         var tokens = w.ActiveTokens();
         var first = tokens.Count > 0 ? tokens[0] : "";
-        var authLine = string.IsNullOrWhiteSpace(first) ? "" : $",\"headers\":{{\"Authorization\":\"Bearer {first}\"}}";
-        JsonBox.Text = "{\n  \"mcpServers\": {\n    \"data-maintainer\": {\n" +
-                       $"      \"url\": \"http://{ip}:{port}/mcp\"{authLine}\n" +
-                       "    }\n  }\n}";
+        JsonBox.Text = BuildJson(ip, port, first);
 
         ToolValue.Text = w.McpEnabled ? McpTools.Describe().Length.ToString() : "关";
         TokenHint.Text = tokens.Count == 0 ? "令牌：不校验" : $"令牌：{tokens.Count} 个";
@@ -148,6 +145,123 @@ public partial class WebServiceView : UserControl
     private void CopyMcp_Click(object sender, RoutedEventArgs e) => Copy(McpUrlBox.Text);
     private void CopyOt_Click(object sender, RoutedEventArgs e) => Copy(OtUrlBox.Text);
     private void CopyJson_Click(object sender, RoutedEventArgs e) => Copy(JsonBox.Text);
+
+    /// <summary>生成一份能直接贴进豆包 / Cherry Studio 的 MCP 配置（带这把令牌）。</summary>
+    private static string BuildJson(string ip, int port, string token)
+    {
+        var s = "{\n  \"mcpServers\": {\n    \"data-maintainer\": {\n" +
+                "      \"type\": \"http\",\n" +
+                "      \"url\": \"http://" + ip + ":" + port + "/mcp\"";
+        if (!string.IsNullOrWhiteSpace(token))
+            s += ",\n      \"headers\": { \"Authorization\": \"Bearer " + token + "\" }";
+        return s + "\n    }\n  }\n}";
+    }
+
+    private string CurrentIpPort(out string ip, out int port)
+    {
+        ip = WebHostService.LocalIp();
+        port = _host?.Running == true ? _host.Port : (_config?.Web.Port ?? 18080);
+        return ip;
+    }
+
+    /// <summary>复制某一行的 MCP 配置（用这一行的令牌，不是第一把）。</summary>
+    private void CopyRowJson_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not { } row) return;
+        var token = row.GetType().GetProperty("Token")?.GetValue(row)?.ToString() ?? "";
+        CurrentIpPort(out var ip, out var port);
+        Copy(BuildJson(ip, port, token));
+        StatusText.Text = $"{DateTime.Now:HH:mm:ss}  已复制这份 MCP 配置（含该令牌），粘到豆包的 MCP 设置里即可";
+    }
+
+    /// <summary>加班单网页用的库连接串（留空 = 用考勤那个 SQL Server）。</summary>
+    private string? OtCs()
+    {
+        if (_config is null) return null;
+        return string.IsNullOrWhiteSpace(_config.Web.OvertimeConnectionString)
+            ? AttendanceService.ResolveConnectionString(_config)
+            : _config.Web.OvertimeConnectionString;
+    }
+
+    private void SetOtPwdHint(string text, bool ok)
+    {
+        OtPwdHint.Text = text;
+        OtPwdHint.Foreground = (Brush)FindResource(ok ? "Success" : "Danger");
+    }
+
+    /// <summary>服务器端改某个网页账号的密码：不用旧密码，也不用登录网页。</summary>
+    private async void SaveOtPwd_Click(object sender, RoutedEventArgs e)
+    {
+        if (_config is null) return;
+        var cs = OtCs();
+        if (string.IsNullOrWhiteSpace(cs))
+        {
+            SetOtPwdHint("没配数据库：先在 设置 → 接口与网页 里指定加班单用哪个库。", false);
+            return;
+        }
+
+        var login = (OtPwdLogin.Text ?? "").Trim();
+        var pwd = OtPwdNew.Password;
+        if (pwd.Length < 6)
+        {
+            SetOtPwdHint("新密码至少 6 位。", false);
+            OtPwdNew.Focus();
+            return;
+        }
+
+        try
+        {
+            var err = await OvertimeService.SetPasswordAsync(cs, login, pwd, CancellationToken.None);
+            if (err != "")
+            {
+                SetOtPwdHint(err, false);
+                return;
+            }
+            OtPwdNew.Clear();
+            SetOtPwdHint($"已保存：{login} 的密码已更新，网页立刻生效（旧密码作废）。", true);
+            _log?.Write("[服务] 网页账号密码已修改：" + login);
+        }
+        catch (Exception ex)
+        {
+            SetOtPwdHint("保存失败：" + ex.Message, false);
+            _log?.Write("[服务] 网页账号改密码失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>把 admin 重置成 admin123 并恢复启用（账号被删也能建回来）。</summary>
+    private async void ResetOtPwd_Click(object sender, RoutedEventArgs e)
+    {
+        if (_config is null) return;
+        var cs = OtCs();
+        if (string.IsNullOrWhiteSpace(cs))
+        {
+            SetOtPwdHint("没配数据库：先在 设置 → 接口与网页 里指定加班单用哪个库。", false);
+            return;
+        }
+
+        var ok = MessageBox.Show("把网页管理员 admin 的密码重置成 admin123（并重新启用）？", "重置管理员密码",
+            MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (ok != MessageBoxResult.OK) return;
+
+        try
+        {
+            var err = await OvertimeService.ResetAdminAsync(cs, CancellationToken.None);
+            if (err != "")
+            {
+                SetOtPwdHint(err, false);
+                return;
+            }
+            OtPwdLogin.Text = "admin";
+            OtPwdNew.Clear();
+            SetOtPwdHint("已重置：admin / admin123，网页立刻可用（登录后建议马上改成自己的）。", true);
+            _log?.Write("[服务] 网页管理员密码已重置为默认");
+        }
+        catch (Exception ex)
+        {
+            SetOtPwdHint("重置失败：" + ex.Message, false);
+            _log?.Write("[服务] 重置管理员密码失败：" + ex.Message);
+        }
+    }
 
     /// <summary>令牌列表：名称 / 脱敏令牌 / 创建时间，每行带复制、重置、删除。</summary>
     private void RefreshTokenList()

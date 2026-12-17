@@ -320,7 +320,53 @@ public static class OvertimeService
         return "";
     }
 
-    // ---------- 员工 / 部门 / 类型 ----------
+    /// <summary>服务器端改密码：只要登录名 + 新密码，不要求旧密码。返回空串=成功。</summary>
+    public static async Task<string> SetPasswordAsync(string cs, string login, string pwd, CancellationToken ct)
+    {
+        login = (login ?? "").Trim();
+        if (login == "") return "账号不能为空";
+        if (string.IsNullOrWhiteSpace(pwd) || pwd.Length < 6) return "密码至少 6 位";
+        if (pwd.Length > 64) return "密码最长 64 位";
+
+        var (hash, salt) = Hash(pwd);
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+        await using var upd = new SqlCommand(
+            "update dm_ot_user set pwd_hash=@h, salt=@s, active=1 where login=@l", conn);
+        upd.Parameters.AddWithValue("@h", hash);
+        upd.Parameters.AddWithValue("@s", salt);
+        upd.Parameters.AddWithValue("@l", login);
+        var n = await upd.ExecuteNonQueryAsync(ct);
+        return n > 0 ? "" : $"没有账号「{login}」，先在网页的「账号」页开一个";
+    }
+
+    /// <summary>把 admin 重置成 admin123（账号不存在就建回来，并恢复启用）。返回空串=成功。</summary>
+    public static async Task<string> ResetAdminAsync(string cs, CancellationToken ct)
+    {
+        var (hash, salt) = Hash("admin123");
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+
+        await using var chk = new SqlCommand("select count(*) from dm_ot_user where login='admin'", conn);
+        if (Convert.ToInt32(await chk.ExecuteScalarAsync(ct)) == 0)
+        {
+            await using var ins = new SqlCommand(
+                "insert into dm_ot_user(login,pwd_hash,salt,display_name,role,active) " +
+                "values('admin',@h,@s,N'系统管理员','admin',1)", conn);
+            ins.Parameters.AddWithValue("@h", hash);
+            ins.Parameters.AddWithValue("@s", salt);
+            await ins.ExecuteNonQueryAsync(ct);
+            return "";
+        }
+
+        await using var upd = new SqlCommand(
+            "update dm_ot_user set pwd_hash=@h, salt=@s, active=1, role='admin' where login='admin'", conn);
+        upd.Parameters.AddWithValue("@h", hash);
+        upd.Parameters.AddWithValue("@s", salt);
+        await upd.ExecuteNonQueryAsync(ct);
+        return "";
+    }
+
 
     public static async Task<List<(string DeptId, string DeptName)>> DeptsAsync(string cs, CancellationToken ct)
     {

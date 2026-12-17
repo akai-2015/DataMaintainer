@@ -211,17 +211,24 @@
                                                                        VerticalAlignment="Center" Margin="12,0,0,0"
                                                                        FontFamily="Consolas, Microsoft YaHei UI"
                                                                        Foreground="{StaticResource TextSoft}" />
-                                                            <Button Grid.Column="3" Content="复制" Click="CopyRowToken_Click"
-                                                                    FontSize="11" Padding="9,2" Margin="0,0,6,0"
-                                                                    Style="{StaticResource Ghost}" />
-                                                            <Button Grid.Column="4" Content="重置" Click="ResetRowToken_Click"
-                                                                    FontSize="11" Padding="9,2" Margin="0,0,6,0"
-                                                                    Style="{StaticResource Ghost}"
-                                                                    ToolTip="换一个新令牌（旧的立即失效），适合怀疑泄露时用" />
-                                                            <Button Grid.Column="5" Content="删除" Click="DelRowToken_Click"
-                                                                    FontSize="11" Padding="9,2"
-                                                                    Foreground="{StaticResource Danger}"
-                                                                    Style="{StaticResource Ghost}" />
+                                                            <StackPanel Grid.Column="2" Orientation="Horizontal"
+                                                                        HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                                <Button Content="配置" Click="CopyRowJson_Click"
+                                                                        FontSize="11" Padding="9,2" Margin="0,0,6,0"
+                                                                        Style="{StaticResource Ghost}"
+                                                                        ToolTip="复制这份 MCP 配置（带这把令牌），直接贴给豆包 / Cherry Studio" />
+                                                                <Button Content="复制" Click="CopyRowToken_Click"
+                                                                        FontSize="11" Padding="9,2" Margin="0,0,6,0"
+                                                                        Style="{StaticResource Ghost}" />
+                                                                <Button Content="重置" Click="ResetRowToken_Click"
+                                                                        FontSize="11" Padding="9,2" Margin="0,0,6,0"
+                                                                        Style="{StaticResource Ghost}"
+                                                                        ToolTip="换一个新令牌（旧的立即失效），适合怀疑泄露时用" />
+                                                                <Button Content="删除" Click="DelRowToken_Click"
+                                                                        FontSize="11" Padding="9,2"
+                                                                        Foreground="{StaticResource Danger}"
+                                                                        Style="{StaticResource Ghost}" />
+                                                            </StackPanel>
                                                         </Grid>
                                                     </Border>
                                                 </DataTemplate>
@@ -233,7 +240,7 @@
                                 </StackPanel>
                             </Border>
                             <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,0"
-                                       Text="新建令牌会自动写进配置、重启服务并复制到剪贴板；「复制 JSON」拿到的就是第一个令牌。留空 = 不校验（只建议本机用）。" />
+                                       Text="「配置」按钮复制的是这一行令牌的完整 MCP 配置，粘到豆包 / Cherry Studio 的 MCP 设置里就能用；新建令牌会自动写配置、重启服务并复制全文。留空 = 不校验（只建议本机用）。" />
 
                             <TextBlock Text="调用日志" Style="{StaticResource FieldLabel}" Margin="0,16,0,5" />
                             <Border Background="#F7F9FD" BorderBrush="{StaticResource Border}" BorderThickness="1"
@@ -337,6 +344,37 @@
                                 <TextBlock FontFamily="Consolas, Microsoft YaHei UI" FontSize="12"
                                            Text="admin / admin123（登录后请立刻改）" />
                             </Border>
+
+                            <TextBlock Text="改密码 / 重置（服务器端，不需要旧密码）"
+                                       Style="{StaticResource FieldLabel}" Margin="0,13,0,5" TextWrapping="Wrap" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="账号" Style="{StaticResource Caption}" FontSize="11" />
+                                <TextBlock Grid.Column="1" Text="新密码（至少 6 位）"
+                                           Style="{StaticResource Caption}" FontSize="11" Margin="8,0,0,0" />
+                                <TextBox x:Name="OtPwdLogin" Grid.Row="1" MinHeight="32" Padding="9,6" Text="admin"
+                                         Margin="0,4,0,0" ToolTip="要改哪个网页账号的密码，默认 admin" />
+                                <PasswordBox x:Name="OtPwdNew" Grid.Row="1" Grid.Column="1" MinHeight="32"
+                                             Padding="9,6" Margin="8,4,0,0" ToolTip="新密码，至少 6 位" />
+                                <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal"
+                                            HorizontalAlignment="Right" Margin="0,8,0,0">
+                                    <Button Content="重置 admin" Click="ResetOtPwd_Click"
+                                            ToolTip="把 admin 恢复成 admin123 并重新启用" />
+                                    <Button Content="保存密码" Click="SaveOtPwd_Click" Margin="8,0,0,0"
+                                            Style="{StaticResource Primary}" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock x:Name="OtPwdHint" Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                       Margin="0,6,0,4"
+                                       Text="改完网页立刻生效，旧密码失效；文员忘密码也能在这里帮他改成新的。" />
 
                             <TextBlock Text="数据放哪" Style="{StaticResource FieldLabel}" Margin="0,14,0,5" />
                             <TextBlock x:Name="OtDbText" Style="{StaticResource Caption}" TextWrapping="Wrap"
