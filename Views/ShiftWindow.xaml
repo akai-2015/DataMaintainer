@@ -76,11 +76,11 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="编号" Style="{StaticResource FieldLabel}" VerticalAlignment="Center"
                                        Margin="0,0,8,0" />
-                            <TextBox x:Name="IdBox" Grid.Column="1" Width="88" Height="30"
+                            <TextBox x:Name="IdBox" Grid.Column="1" Width="88" Height="34" Padding="8,4"
                                      VerticalContentAlignment="Center" />
                             <TextBlock Text="名称" Style="{StaticResource FieldLabel}" Grid.Column="2"
                                        VerticalAlignment="Center" Margin="16,0,8,0" />
-                            <TextBox x:Name="NameBox" Grid.Column="3" Width="230" Height="30"
+                            <TextBox x:Name="NameBox" Grid.Column="3" Width="230" Height="34" Padding="8,4"
                                      VerticalContentAlignment="Center" />
                             <CheckBox x:Name="StopBox" Grid.Column="4" Content="停用这个班次"
                                       VerticalAlignment="Center" Margin="18,0,0,0" />
@@ -98,7 +98,7 @@
 
                         <!-- 备注 -->
                         <TextBlock Text="备注" Style="{StaticResource Section}" />
-                        <TextBox x:Name="NoteBox" Height="30" VerticalContentAlignment="Center" />
+                        <TextBox x:Name="NoteBox" Height="34" Padding="8,4" VerticalContentAlignment="Center" />
 
                         <!-- 试算 -->
                         <TextBlock Text="试算：这组打卡会被判成什么" Style="{StaticResource Section}" />
@@ -107,7 +107,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="PunchBox" Height="32" VerticalContentAlignment="Center"
+                            <TextBox x:Name="PunchBox" Height="34" Padding="8,4" VerticalContentAlignment="Center"
                                      Text="0755 1200 1202 1332 1735 1805"
                                      ToolTip="用空格或逗号分隔，写 0755 或 07:55 都行" />
                             <Button x:Name="TryButton" Grid.Column="1" Content="试算" Click="Try_Click"

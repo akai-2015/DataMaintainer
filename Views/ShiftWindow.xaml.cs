@@ -120,7 +120,8 @@ public partial class ShiftWindow : Window
     {
         var tb = new TextBox
         {
-            Height = 28,
+            Height = 30,
+            Padding = new Thickness(8, 4, 8, 4),
             VerticalContentAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0),
             ToolTip = tip,
