@@ -64,7 +64,7 @@ public partial class HrProcessWindow : Window
                 Late = r.Late > 0 ? r.Late + "′" : "",
                 Early = r.Early > 0 ? r.Early + "′" : "",
                 Flag = !r.Exists
-                    ? "待补"
+                    ? (r.AbsentRow ? "补缺勤" : "待补")
                     : r.ExistingBy == "dm"
                         ? "本工具写过"
                         : same ? "HR 一致" : $"HR {hrMin}′",
@@ -73,7 +73,7 @@ public partial class HrProcessWindow : Window
         }).ToList();
 
         EmptyHint.Visibility = plan.Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ApplyButton.IsEnabled = plan.ToWrite > 0 || plan.Skipped > 0;
+        ApplyButton.IsEnabled = plan.Rows.Count(r => !r.Exists || r.ExistingOwn) > 0 || plan.Skipped > 0;
 
         if (plan.Error != "")
         {
@@ -85,7 +85,7 @@ public partial class HrProcessWindow : Window
     private async void Apply_Click(object sender, RoutedEventArgs e)
     {
         var overwrite = OverwriteCheck.IsChecked == true;
-        var todo = _plan.Rows.Count(r => overwrite || !r.Exists);
+        var todo = _plan.Rows.Count(r => !r.Exists || overwrite || r.ExistingOwn);
         if (todo == 0)
         {
             MessageBox.Show(this, "没有要写的行。", "处理", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -94,7 +94,7 @@ public partial class HrProcessWindow : Window
 
         var ask = overwrite
             ? $"会覆盖 {todo:N0} 个人今天在 timer_list 里的行（含 HR 已经处理过的），确定继续？"
-            : $"把 {todo:N0} 个人今天的考勤写进 timer_list（HR 已有的不动），确定继续？";
+            : $"把 {todo:N0} 个人写进 timer_list（本工具写过的重算覆盖，HR 已有的不动），确定继续？";
         if (MessageBox.Show(this, ask, "写入台账", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
 

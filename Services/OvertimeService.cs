@@ -53,6 +53,11 @@ public static class OvertimeService
         public DateTime CreatedAt { get; set; }
         public string ReviewedBy { get; set; } = "";
         public string ReviewNote { get; set; } = "";
+        public DateTime? SubmittedAt { get; set; }
+        /// <summary>到点没人审就自动通过的时刻（提交时算好，提交后第 N 天 12:00）。</summary>
+        public DateTime? AutoApproveAt { get; set; }
+        /// <summary>管理员反审核过：这条不再自动通过，必须人工再审。</summary>
+        public bool AutoHold { get; set; }
     }
 
     public sealed class OtTypeRow
@@ -144,6 +149,11 @@ public static class OvertimeService
             create index ix_dm_ot_emp_day on dm_ot(emp_id, ot_date);
             if not exists (select 1 from sys.indexes where name='ix_dm_ot_status')
             create index ix_dm_ot_status on dm_ot(status);
+            -- 2.4.0：自动审核到点时间 + 反审核后不再被自动通过
+            if col_length('dm_ot','auto_approve_at') is null
+              alter table dm_ot add auto_approve_at datetime null;
+            if col_length('dm_ot','auto_hold') is null
+              alter table dm_ot add auto_hold bit not null default 0;
             """;
 
         await using var conn = new SqlConnection(cs);
@@ -413,25 +423,77 @@ public static class OvertimeService
         return list;
     }
 
-    public static async Task<List<(string EmpId, string Name, string Dept)>> EmployeesAsync(
-        string cs, string? deptId, CancellationToken ct)
+    public sealed class EmpBrief
     {
-        var list = new List<(string, string, string)>();
+        public string EmpId { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string DeptId { get; init; } = "";
+        public string DeptName { get; init; } = "";
+        /// <summary>emp.state：A 试用期 / B 合同期 / D 兼职 / F 已离职（老 HR 字典 emp_state）。</summary>
+        public string State { get; init; } = "";
+        public string StateText => State switch
+        {
+            "A" => "试用期",
+            "B" => "合同期",
+            "D" => "兼职",
+            "F" => "已离职",
+            _ => State
+        };
+    }
+
+    /// <summary>
+    /// 加班单能选的人：只给在职（老 HR 的 emp_state 里 A 试用期 / B 合同期 / D 兼职，F 才是离职）。
+    /// 离职的人录进来既对不上工资，也会把老台账搞乱，所以在这里就挡掉。
+    /// </summary>
+    public static async Task<List<EmpBrief>> EmployeesAsync(
+        string cs, string? deptId, string? keyword, CancellationToken ct)
+    {
+        var list = new List<EmpBrief>();
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
-        var sql = "select top 2000 e.emp_id, e.name, isnull(d.dept_name, isnull(e.dept_id,'')) " +
+        var sql = "select top 2000 e.emp_id, isnull(e.name,''), isnull(e.dept_id,''), " +
+                  "isnull(d.dept_name, isnull(e.dept_id,'')), isnull(e.state,'') " +
                   "from emp e left join (select dept_id, max(dept_name) dept_name from emp_dept group by dept_id) d " +
                   "on d.dept_id = e.dept_id " +
-                  (string.IsNullOrWhiteSpace(deptId) ? "" : "where e.dept_id = @d ") +
-                  "order by d.dept_name, e.emp_id";
+                  "where isnull(e.state,'') <> 'F' ";
+        if (!string.IsNullOrWhiteSpace(deptId)) sql += "and e.dept_id = @d ";
+        if (!string.IsNullOrWhiteSpace(keyword)) sql += "and (e.emp_id like @kw or e.name like @kw) ";
+        sql += "order by d.dept_name, e.emp_id";
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
         if (!string.IsNullOrWhiteSpace(deptId)) cmd.Parameters.AddWithValue("@d", deptId);
+        if (!string.IsNullOrWhiteSpace(keyword)) cmd.Parameters.AddWithValue("@kw", "%" + keyword.Trim() + "%");
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+            list.Add(new EmpBrief
+            {
+                EmpId = r.IsDBNull(0) ? "" : r.GetString(0).Trim(),
+                Name = r.IsDBNull(1) ? "" : r.GetString(1),
+                DeptId = r.IsDBNull(2) ? "" : r.GetString(2).Trim(),
+                DeptName = r.IsDBNull(3) ? "" : r.GetString(3),
+                State = r.IsDBNull(4) ? "" : r.GetString(4).Trim()
+            });
+        return list;
+    }
+
+    /// <summary>各部门在职人数（批量录左边那排按部门挑人用）。</summary>
+    public static async Task<List<(string DeptId, string DeptName, int Count)>> ActiveByDeptAsync(
+        string cs, CancellationToken ct)
+    {
+        var list = new List<(string, string, int)>();
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand(
+            "select isnull(e.dept_id,''), isnull(d.dept_name, isnull(e.dept_id,'')), count(*) " +
+            "from emp e left join (select dept_id, max(dept_name) dept_name from emp_dept group by dept_id) d " +
+            "on d.dept_id = e.dept_id " +
+            "where isnull(e.state,'') <> 'F' group by e.dept_id, d.dept_name order by count(*) desc", conn)
+        { CommandTimeout = 60 };
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
             list.Add((
                 r.IsDBNull(0) ? "" : r.GetString(0).Trim(),
                 r.IsDBNull(1) ? "" : r.GetString(1),
-                r.IsDBNull(2) ? "" : r.GetString(2)));
+                r.IsDBNull(2) ? 0 : r.GetInt32(2)));
         return list;
     }
 
@@ -483,7 +545,8 @@ public static class OvertimeService
 
         var sql = "select top " + take +
                   " id, emp_id, emp_name, dept_id, dept_name, ot_date, beg_time, hours, ot_type, factor, note," +
-                  " approve_emp, status, created_by, created_at, reviewed_by, review_note" +
+                  " approve_emp, status, created_by, created_at, reviewed_by, review_note," +
+                  " submitted_at, auto_approve_at, isnull(auto_hold,0)" +
                   " from dm_ot" +
                   (where.Count > 0 ? " where " + string.Join(" and ", where) : "") +
                   " order by ot_date desc, beg_time desc, id desc";
@@ -522,7 +585,10 @@ public static class OvertimeService
         CreatedBy = r.IsDBNull(13) ? "" : r.GetString(13).Trim(),
         CreatedAt = r.IsDBNull(14) ? DateTime.MinValue : r.GetDateTime(14),
         ReviewedBy = r.IsDBNull(15) ? "" : r.GetString(15),
-        ReviewNote = r.IsDBNull(16) ? "" : r.GetString(16)
+        ReviewNote = r.IsDBNull(16) ? "" : r.GetString(16),
+        SubmittedAt = r.IsDBNull(17) ? null : r.GetDateTime(17),
+        AutoApproveAt = r.IsDBNull(18) ? null : r.GetDateTime(18),
+        AutoHold = !r.IsDBNull(19) && r.GetBoolean(19)
     };
 
     /// <summary>把 "18:00" / "1800" / "180000" 统一成旧库的 hhmmss。</summary>
@@ -736,22 +802,69 @@ public static class OvertimeService
         d is { Length: 8 } ? $"{d[..4]}-{d.Substring(4, 2)}-{d.Substring(6, 2)}" : d;
 
     /// <summary>勾选多条一起提交（批量录完 30 个人不用点 30 下）。返回提交了几条。</summary>
-    public static async Task<int> SubmitManyAsync(string cs, OtUser user, IEnumerable<int> ids, CancellationToken ct)
+    public static async Task<int> SubmitManyAsync(
+        string cs, OtUser user, IEnumerable<int> ids, CancellationToken ct, int autoDay = 3)
     {
         var list = ids.Distinct().Where(x => x > 0).Take(500).ToList();
         if (list.Count == 0) return 0;
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand(
-            "update dm_ot set status='submitted', submitted_at=getdate() " +
+            "update dm_ot set status='submitted', submitted_at=getdate(), auto_hold=0, auto_approve_at=@aa " +
             "where status='draft' and id in (" + string.Join(",", list) + ")" +
             (user.CanReview ? "" : " and created_by=@me"), conn);
+        cmd.Parameters.AddWithValue("@aa", (object?)AutoStamp(autoDay) ?? DBNull.Value);
         if (!user.CanReview) cmd.Parameters.AddWithValue("@me", user.Login);
         return await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>提交日算第 1 天，第 day 天的中午 12:00 还没审就自动通过；day ≤ 0 表示不自动通过。</summary>
+    public static DateTime? AutoStamp(int day)
+    {
+        if (day <= 0) return null;
+        var d = DateTime.Today.AddDays(day - 1).AddHours(12);
+        return d;
+    }
+
+    /// <summary>
+    /// 到点自动审核：提交满 N 天、12:00 已过、还没人审的，系统替主管通过。
+    /// 管理员反审核过的（auto_hold=1）不再自动通过，必须人工再审。返回通过了几条。
+    /// </summary>
+    public static async Task<int> AutoApproveAsync(string cs, string note, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand(
+            "update dm_ot set status='approved', approve_emp=N'系统自动', reviewed_by=N'系统自动', " +
+            " reviewed_at=getdate(), " +
+            " review_note=case when isnull(review_note,'')='' then @n else review_note + N'；' + @n end " +
+            "where status='submitted' and isnull(auto_hold,0)=0 and auto_approve_at is not null " +
+            " and auto_approve_at <= getdate()", conn) { CommandTimeout = 60 };
+        cmd.Parameters.AddWithValue("@n", note);
+        return await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>待审核情况：几条、最早几点自动通过（提醒条与页面倒计时用）。</summary>
+    public static async Task<(int Pending, DateTime? FirstAuto, int Held)> PendingAsync(
+        string cs, OtUser user, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+        var sql = "select count(*), min(case when isnull(auto_hold,0)=0 then auto_approve_at end), " +
+                  "isnull(sum(case when isnull(auto_hold,0)=1 then 1 else 0 end),0) from dm_ot where status='submitted'";
+        if (!user.CanReview) sql += " and created_by=@me";
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 30 };
+        if (!user.CanReview) cmd.Parameters.AddWithValue("@me", user.Login);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        if (!await r.ReadAsync(ct)) return (0, null, 0);
+        return (
+            r.IsDBNull(0) ? 0 : r.GetInt32(0),
+            r.IsDBNull(1) ? null : r.GetDateTime(1),
+            r.IsDBNull(2) ? 0 : Convert.ToInt32(r.GetValue(2)));
+    }
+
     public static async Task<string> SetStatusAsync(
-        string cs, OtUser user, int id, string action, string note, CancellationToken ct)
+        string cs, OtUser user, int id, string action, string note, CancellationToken ct, int autoDay = 3)
     {
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
@@ -772,9 +885,10 @@ public static class OvertimeService
                 if (!string.Equals(by, user.Login, StringComparison.OrdinalIgnoreCase) && !user.CanReview)
                     return "只能提交自己填的";
                 await using (var c = new SqlCommand(
-                    "update dm_ot set status='submitted', submitted_at=getdate() where id=@id", conn))
+                    "update dm_ot set status='submitted', submitted_at=getdate(), auto_hold=0, auto_approve_at=@aa where id=@id", conn))
                 {
                     c.Parameters.AddWithValue("@id", id);
+                    c.Parameters.AddWithValue("@aa", (object?)AutoStamp(autoDay) ?? DBNull.Value);
                     await c.ExecuteNonQueryAsync(ct);
                 }
                 return "";
@@ -782,9 +896,11 @@ public static class OvertimeService
             case "submit_all":
                 // 把某个筛选条件下的草稿一起提交（列表页「全部提交」用）
                 await using (var c = new SqlCommand(
-                    "update dm_ot set status='submitted', submitted_at=getdate() where status='draft' and created_by=@me", conn))
+                    "update dm_ot set status='submitted', submitted_at=getdate(), auto_hold=0, auto_approve_at=@aa " +
+                    "where status='draft' and created_by=@me", conn))
                 {
                     c.Parameters.AddWithValue("@me", user.Login);
+                    c.Parameters.AddWithValue("@aa", (object?)AutoStamp(autoDay) ?? DBNull.Value);
                     await c.ExecuteNonQueryAsync(ct);
                 }
                 return "";
@@ -801,6 +917,24 @@ public static class OvertimeService
                     c.Parameters.AddWithValue("@ae", reviewer);
                     c.Parameters.AddWithValue("@by", reviewer);
                     c.Parameters.AddWithValue("@n", note);
+                    await c.ExecuteNonQueryAsync(ct);
+                }
+                return "";
+
+            case "unapprove":
+                // 反审核：管理员把「已通过」退回「待审核」，并且钉住不再被自动通过
+                if (!user.IsAdmin) return "只有管理员能反审核";
+                if (st != "approved") return "只有已通过的记录能反审核";
+                await using (var c = new SqlCommand(
+                    "update dm_ot set status='submitted', auto_hold=1, auto_approve_at=null, " +
+                    " reviewed_by=@by, reviewed_at=getdate(), " +
+                    " review_note=case when isnull(review_note,'')='' then @n else review_note + N'；' + @n end " +
+                    "where id=@id", conn))
+                {
+                    c.Parameters.AddWithValue("@id", id);
+                    c.Parameters.AddWithValue("@by", reviewer);
+                    c.Parameters.AddWithValue("@n",
+                        "反审核：" + (string.IsNullOrWhiteSpace(note) ? "未写原因" : note.Trim()) + $"（{reviewer}）");
                     await c.ExecuteNonQueryAsync(ct);
                 }
                 return "";

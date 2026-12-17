@@ -92,6 +92,40 @@
   @keyframes fade{from{opacity:0}to{opacity:1}}
   @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
 
+  /* ---- 待审核提醒条 ---- */
+  .banner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--warn-soft);
+    border:1px solid #f2d59d;color:#8a5a00;border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:13px}
+  .banner b{font-weight:600}
+  .banner .btn{background:#fff;border-color:#eccf95;color:#7a4f00}
+  .banner .x2{margin-left:auto;color:#b08a3d;font-size:15px}
+
+  /* ---- 批量挑人：左部门 / 右员工 ---- */
+  .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  .pick{display:grid;grid-template-columns:190px 1fr;border:1px solid var(--line);border-radius:12px;
+    overflow:hidden;background:#fff;min-height:300px}
+  .pick-depts{border-right:1px solid var(--line);background:#f8fbfe;padding:8px;max-height:330px;overflow:auto}
+  .pick-depts .cap{font-size:11.5px;color:var(--muted);padding:2px 8px 6px}
+  .dept-list button{display:flex;justify-content:space-between;align-items:center;width:100%;padding:7px 9px;
+    border-radius:9px;font-size:12.5px;color:var(--soft);text-align:left;gap:6px}
+  .dept-list button:hover{background:#eef4ff}
+  .dept-list button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .dept-list button b{font-weight:600;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .dept-list button.on b{color:var(--accent)}
+  .pick-emps{display:flex;flex-direction:column;min-width:0}
+  .pick-tools{display:flex;gap:8px;align-items:center;padding:8px;border-bottom:1px solid var(--line)}
+  .pick-tools input{flex:1;min-width:0}
+  .emp-list{overflow:auto;max-height:284px;padding:4px}
+  .emp-row{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:9px;font-size:12.5px;cursor:pointer}
+  .emp-row:hover{background:#f2f7ff}
+  .emp-row.on{background:var(--accent-soft)}
+  .emp-row input{width:auto}
+  .emp-row .id{min-width:66px;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+  .emp-row .nm{font-weight:500}
+  .emp-row .dp{margin-left:auto;color:var(--muted);font-size:11px}
+  .picked{max-height:170px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+  .picked table{min-width:0}
+  .picked th,.picked td{padding:6px 8px;font-size:12.5px}
+
   /* ---- 左侧菜单栏 ---- */
   #appView{display:none}
   #appView.on{display:flex}
@@ -213,6 +247,11 @@
     </header>
 
     <div id="rowsPanel">
+      <div class="banner" id="otBanner" style="display:none">
+        <span id="bannerText"></span>
+        <button class="btn sm" id="bannerGo" onclick="gotoReview()">去审核</button>
+        <button class="x2" onclick="closeBanner()" title="今天先不提示">✕</button>
+      </div>
       <div class="stat" id="statBar"></div>
 
       <div class="card" style="padding:6px 12px 12px">
@@ -306,23 +345,44 @@
       <button class="x" onclick="closeBatch()">✕</button>
     </div>
     <div class="modal-body">
-      <div class="grid3">
-        <label class="f">部门<select id="bDept" onchange="refreshBatchEmps()"></select></label>
+      <div class="grid4">
         <label class="f">加班日期<input id="bDate" type="date"></label>
         <label class="f">开始时间<input id="bBeg" type="time" value="18:00"></label>
-      </div>
-      <div class="grid3">
         <label class="f">加班类型<select id="bType" onchange="syncBatchFactor()"></select></label>
-        <label class="f">倍数<input id="bFactor" type="number" step="0.25" min="0" max="5" value="1"></label>
-        <label class="f">统一时长（小时）<input id="bHours" type="number" step="0.5" min="0" max="24" value="3"></label>
+        <label class="f">折算倍数<input id="bFactor" type="number" step="0.25" min="0" max="5" value="1"></label>
       </div>
-      <label class="f">备注<textarea id="bNote" rows="1" placeholder="整批共用的备注，可留空"></textarea></label>
+      <div class="grid2">
+        <label class="f">统一时长（小时）<input id="bHours" type="number" step="0.5" min="0" max="24" value="3"></label>
+        <label class="f">备注<textarea id="bNote" rows="1" placeholder="整批共用的备注，可留空"></textarea></label>
+      </div>
 
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <button class="btn sm" onclick="importDeptAll()">把本部门全员加进来</button>
-        <button class="btn sm" onclick="togglePaste()">粘贴名单</button>
-        <button class="btn sm danger" style="margin-left:auto" onclick="clearBatch()">清空</button>
+      <div class="pick">
+        <div class="pick-depts">
+          <div class="cap">部门 · 在职人数</div>
+          <div class="dept-list" id="deptList"></div>
+        </div>
+        <div class="pick-emps">
+          <div class="pick-tools">
+            <input id="empSearch" placeholder="搜工号 / 姓名" oninput="renderEmpPick()">
+            <button class="btn sm" onclick="pickAllInDept()">全选本部门</button>
+          </div>
+          <div class="emp-list" id="empPickList"></div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <b style="font-size:13px">已选</b>
         <span class="hint" id="batchHint">还没选人</span>
+        <span class="hint" id="batchSum" style="margin-left:auto"></span>
+        <button class="btn sm" onclick="togglePaste()">粘贴名单</button>
+        <button class="btn sm danger" onclick="clearBatch()">清空</button>
+      </div>
+
+      <div class="picked" id="pickedWrap" style="display:none">
+        <table id="batchTable">
+          <thead><tr><th>工号</th><th>姓名</th><th>部门</th><th>时长(h)</th><th></th></tr></thead>
+          <tbody id="batchBody"></tbody>
+        </table>
       </div>
 
       <div id="pasteBox" style="display:none">
@@ -333,16 +393,10 @@ NO781 3
 NO244,4"></textarea>
         <div style="display:flex;gap:8px;margin-top:8px">
           <button class="btn sm primary" onclick="doPaste()">解析这几行</button>
-          <span class="hint">重名的只取第一个，建议用工号</span>
+          <span class="hint">只认在职员工；重名的只取第一个，建议用工号</span>
         </div>
       </div>
 
-      <div class="tscroll" style="max-height:280px;overflow-y:auto;border:1px solid var(--line)">
-        <table id="batchTable" style="min-width:420px">
-          <thead><tr><th>工号</th><th>姓名</th><th>时长(h)</th><th></th></tr></thead>
-          <tbody id="batchBody"></tbody>
-        </table>
-      </div>
       <div class="err" id="batchErr"></div>
     </div>
     <div class="modal-foot">
@@ -405,6 +459,9 @@ NO244,4"></textarea>
 let me=null, rows=[], depts=[], emps=[], types=[], users=[], tab='mine', sel=new Set();
 let editingId=0, batchItems=[], editingUserId=0, kwTimer=0, askResolve=null;
 let stats={records:0,people:0,pending:0,hours:0};
+// 批量挑人：部门（带在职人数）+ 全量在职员工 + 已选
+let empDepts=[], allEmps=[], pickDept='', picked=new Set(), hoursById={};
+let remindInfo={pending:0,firstAuto:'',autoDay:3}, bannerOff='';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(t){const el=$('toast');el.textContent=t;el.classList.add('on');setTimeout(()=>el.classList.remove('on'),2200);}
@@ -463,14 +520,17 @@ async function afterLogin(){
   if(!me.canReview) document.querySelector('[data-tab="review"]').style.display='none';
   depts=await api('/ot/api/depts');
   types=await api('/ot/api/types');
-  fillDept($('eDept'),me); fillDept($('bDept'),me); fillDept($('uDept'),null); fillDept($('fDept'),null);
+  fillDept($('eDept'),me); fillDept($('uDept'),null); fillDept($('fDept'),null);
   $('fDept').style.display = me.canReview ? '' : 'none';
   fillTypes($('eType')); fillTypes($('bType'));
-  if(!me.canReview){ $('eDept').value=me.deptId; $('eDept').disabled=true; $('bDept').value=me.deptId; $('bDept').disabled=true; }
+  if(!me.canReview){ $('eDept').value=me.deptId; $('eDept').disabled=true; }
   // 默认看本月
   const t=new Date(), m=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0');
   $('fFrom').value=m+'-01'; $('fTo').value=t.toISOString().slice(0,10);
   await loadRows();
+  if(!window.__otTimer){
+    window.__otTimer=setInterval(()=>{ if(me){ refreshStats(); refreshReminders(); } },60000);
+  }
 }
 async function doLogin(){
   $('lgErr').textContent='';
@@ -534,6 +594,7 @@ async function loadRows(){
   sel.clear();
   renderRows();
   await refreshStats();
+  await refreshReminders();
 }
 async function refreshStats(){
   try{ stats=await api('/ot/api/stats?month='+new Date().toISOString().slice(0,7).replace('-','')); }
@@ -557,11 +618,18 @@ function renderRows(){
       acts.push(`<button class="btn sm primary" onclick="doAction(${r.id},'approve')">通过</button>`);
       acts.push(`<button class="btn sm danger" onclick="doAction(${r.id},'reject')">驳回</button>`);
     }
+    if(r.status==='approved'&&r.canUnapprove){
+      acts.push(`<button class="btn sm" onclick="doAction(${r.id},'unapprove')">反审核</button>`);
+    }
+    const autoHint = r.status==='submitted'
+      ? (r.autoHold?'<div class="hint" style="font-size:10.5px">已反审核 · 需人工审</div>'
+         : (r.autoApproveAt?`<div class="hint" style="font-size:10.5px">${esc(r.autoApproveAt)} 自动</div>`:''))
+      : '';
     const chk=r.status==='draft'
       ? `<input type="checkbox" style="width:auto" ${sel.has(r.id)?'checked':''} onclick="pick(${r.id},this.checked)">`:'';
     return `<tr>
       <td>${chk}</td>
-      <td><span class="tag ${r.status}">${esc(r.statusText)}</span></td>
+      <td><span class="tag ${r.status}">${esc(r.statusText)}</span>${autoHint}</td>
       <td>${fmtDay(r.otDate)}</td><td>${fmtBeg(r.begTime)||'—'}</td>
       <td>${esc(r.empId)}</td><td>${esc(r.empName)}</td><td>${esc(r.deptName||r.deptId||'—')}</td>
       <td>${r.hours.toFixed(2).replace(/\.?0+$/,'')} h</td>
@@ -680,6 +748,15 @@ async function doAction(id,action,silent){
     const r=await askDialog({title:'删掉这条草稿？',text:'删了就没了，提交过的记录删不掉。',okText:'删除',danger:true});
     if(!r) return;
   }
+  if(action==='unapprove'){
+    const r=await askDialog({
+      title:'反审核这条加班记录？',
+      text:'退回到「待审核」，并且钉住不再自动通过，必须人工再审一次。原因会写进审批意见。',
+      note:true, notePlaceholder:'反审核原因（例如：工时不对 / 部门录错）', okText:'反审核', danger:true
+    });
+    if(!r) return;
+    note=r.note;
+  }
   try{
     await api(`/ot/api/rows/${id}/${action}`,{method:'POST',body:JSON.stringify({note})});
     await loadRows();
@@ -697,40 +774,108 @@ function exportCsv(){ location.href='/ot/api/rows.csv?'+qs(); }
 
 // ---------- 批量 ----------
 async function openBatch(){
-  $('batchErr').textContent=''; batchItems=[];
-  $('bDept').value=me.deptId||$('fDept').value||'';
+  $('batchErr').textContent=''; batchItems=[]; picked.clear(); hoursById={};
   $('bDate').value=$('fTo').value||new Date().toISOString().slice(0,10);
   $('bBeg').value='18:00'; $('bHours').value=3;
   $('bType').value='A'; syncBatchFactor(); $('bNote').value='';
   $('pasteBox').style.display='none'; $('pasteText').value='';
-  await refreshBatchEmps(); renderBatch();
+  $('empSearch').value=''; pickDept=me.canReview?'':(me.deptId||'');
   $('batchMask').classList.add('on');
+  await loadPickData();
+  renderBatch();
 }
 function closeBatch(){$('batchMask').classList.remove('on');}
-async function refreshBatchEmps(){
-  const dept=$('bDept').value;
-  emps=await api('/ot/api/employees'+(dept?'?dept='+encodeURIComponent(dept):''));
-  $('empList').innerHTML=emps.map(e=>`<option value="${esc(e.id)}">${esc(e.name)} · ${esc(e.dept)}</option>`).join('');
+
+async function loadPickData(){
+  try{
+    const dept=me.canReview?'':(me.deptId||'');
+    const q=dept?('?dept='+encodeURIComponent(dept)):'';
+    const both=await Promise.all([api('/ot/api/emp-depts').catch(()=>[]), api('/ot/api/employees'+q)]);
+    empDepts=me.canReview?both[0]:both[0].filter(d=>d.id===me.deptId);
+    allEmps=both[1];
+  }catch(e){ empDepts=[]; allEmps=[]; $('batchErr').textContent='人员加载失败：'+e.message; }
+  renderDeptList(); renderEmpPick();
+}
+function renderDeptList(){
+  const total=allEmps.length;
+  const parts=[];
+  if(me.canReview)
+    parts.push(`<button class="${pickDept===''?'on':''}" onclick="setPickDept('')"><span>全部在职</span><b>${total}</b></button>`);
+  empDepts.forEach(d=>{
+    parts.push(`<button class="${pickDept===d.id?'on':''}" onclick="setPickDept('${esc(d.id)}')" title="${esc(d.name||d.id)}">`+
+      `<span>${esc(d.name||d.id)}</span><b>${d.active}</b></button>`);
+  });
+  $('deptList').innerHTML=parts.join('')||'<div class="cap">没有在职员工</div>';
+}
+function setPickDept(id){ pickDept=id; renderDeptList(); renderEmpPick(); }
+function renderEmpPick(){
+  const kw=($('empSearch').value||'').trim().toLowerCase();
+  const list=allEmps.filter(e=>{
+    if(pickDept && e.deptId!==pickDept) return false;
+    if(!kw) return true;
+    return (e.id+' '+e.name+' '+e.dept).toLowerCase().includes(kw);
+  });
+  $('empPickList').innerHTML=list.slice(0,400).map(e=>{
+    const id=String(e.id), on=picked.has(id);
+    return `<label class="emp-row ${on?'on':''}" onclick="togglePick('${esc(id)}')">
+      <input type="checkbox" ${on?'checked':''} onclick="event.stopPropagation();togglePick('${esc(id)}')">
+      <span class="id">${esc(id)}</span><span class="nm">${esc(e.name)}</span>
+      <span class="dp">${esc(e.dept)}</span></label>`;
+  }).join('')||'<div style="padding:12px;color:var(--muted)">没有匹配的在职员工</div>';
+  if(list.length>400) $('empPickList').innerHTML+=`<div class="cap" style="padding:8px">只显示前 400 个，用搜索缩小范围</div>`;
+}
+function togglePick(id){
+  id=String(id);
+  const e=allEmps.find(x=>String(x.id)===id);
+  if(!e) return;
+  if(picked.has(id)){
+    picked.delete(id); delete hoursById[id];
+    batchItems=batchItems.filter(i=>i.empId!==id);
+  }else{
+    picked.add(id);
+    batchItems.push({empId:id,empName:e.name,dept:e.dept,hours:hoursById[id]||0});
+  }
+  renderBatch(); renderEmpPick();
+}
+function pickAllInDept(){
+  const list=allEmps.filter(e=>!pickDept||e.deptId===pickDept);
+  let n=0;
+  list.forEach(e=>{
+    const id=String(e.id);
+    if(picked.has(id)) return;
+    picked.add(id);
+    batchItems.push({empId:id,empName:e.name,dept:e.dept,hours:hoursById[id]||0});
+    n++;
+  });
+  renderBatch(); renderEmpPick();
+  toast(n?`加了 ${n} 人`:'这个部门的人都已选上');
 }
 function renderBatch(){
+  const def=parseFloat($('bHours').value)||0;
   $('batchBody').innerHTML=batchItems.map((i,idx)=>`<tr>
-    <td>${esc(i.empId)}</td><td>${esc(i.empName)}</td>
-    <td><input type="number" step="0.5" min="0" max="24" value="${i.hours>0?i.hours:''}" placeholder="${$('bHours').value||3}"
-      style="width:88px" onchange="setBatchHours(${idx},this.value)"></td>
+    <td>${esc(i.empId)}</td><td>${esc(i.empName)}</td><td class="hint">${esc(i.dept||'')}</td>
+    <td><input type="number" step="0.5" min="0" max="24" value="${i.hours>0?i.hours:''}" placeholder="${def||3}"
+      style="width:82px;padding:4px 8px" onchange="setBatchHours(${idx},this.value)"></td>
     <td style="text-align:right"><button class="btn sm danger" onclick="delBatch(${idx})">删</button></td></tr>`).join('');
-  const h=batchItems.reduce((s,i)=>s+(i.hours>0?i.hours:(parseFloat($('bHours').value)||0)),0);
-  $('batchHint').textContent=batchItems.length?`${batchItems.length} 人 · 合计 ${h.toFixed(1)} h`:'还没选人';
+  $('pickedWrap').style.display=batchItems.length?'':'none';
+  const h=batchItems.reduce((s,i)=>s+(i.hours>0?i.hours:def),0);
+  $('batchHint').textContent=batchItems.length?`${batchItems.length} 人`:'还没选人';
+  $('batchSum').textContent=batchItems.length?`合计 ${h.toFixed(1)} h（按统一时长算）`:'';
 }
-function setBatchHours(i,v){ batchItems[i].hours=parseFloat(v)||0; renderBatch(); }
-function delBatch(i){ batchItems.splice(i,1); renderBatch(); }
-function clearBatch(){ batchItems=[]; renderBatch(); }
-function importDeptAll(){
-  const have=new Set(batchItems.map(i=>i.empId));
-  let n=0;
-  emps.forEach(e=>{ if(have.has(String(e.id)))return; batchItems.push({empId:String(e.id),empName:e.name,hours:0}); n++; });
+function setBatchHours(i,v){
+  const it=batchItems[i];
+  if(!it) return;
+  it.hours=parseFloat(v)||0;
+  hoursById[it.empId]=it.hours;
   renderBatch();
-  toast(n?`加进来 ${n} 人`:'这个部门的人都已在列表里');
 }
+function delBatch(i){
+  const it=batchItems.splice(i,1)[0];
+  if(it){ picked.delete(it.empId); delete hoursById[it.empId]; }
+  renderBatch(); renderEmpPick();
+}
+function clearBatch(){ batchItems=[]; picked.clear(); hoursById={}; renderBatch(); renderEmpPick(); }
+
 function togglePaste(){
   const box=$('pasteBox');
   box.style.display=box.style.display==='none'?'':'none';
@@ -739,29 +884,29 @@ function togglePaste(){
 function doPaste(){
   const lines=$('pasteText').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   if(!lines.length){ toast('先把名单粘进来'); return; }
-  const have=new Set(batchItems.map(i=>i.empId));
   const byId={}, byName={};
-  emps.forEach(e=>{ byId[String(e.id).toLowerCase()]=e; (byName[e.name]=byName[e.name]||[]).push(e); });
+  allEmps.forEach(e=>{ byId[String(e.id).toLowerCase()]=e; (byName[e.name]=byName[e.name]||[]).push(e); });
   let add=0, miss=[];
   lines.forEach(line=>{
     const parts=line.split(/[\s,，\t]+/).filter(Boolean);
     const key=parts[0], hrs=parseFloat(parts[1])||0;
     let e=byId[key.toLowerCase()] || (byName[key]&&byName[key][0]);
     if(!e){ miss.push(key); return; }
-    if(have.has(String(e.id))) return;
-    have.add(String(e.id));
-    batchItems.push({empId:String(e.id),empName:e.name,hours:hrs}); add++;
+    const id=String(e.id);
+    if(picked.has(id)) return;
+    picked.add(id); hoursById[id]=hrs;
+    batchItems.push({empId:id,empName:e.name,dept:e.dept,hours:hrs}); add++;
   });
-  renderBatch();
-  toast(`解析进 ${add} 人${miss.length?`，没找到 ${miss.length} 个（${miss.slice(0,3).join('、')}${miss.length>3?'…':''}）`:''}`);
+  renderBatch(); renderEmpPick();
+  toast(`解析进 ${add} 人${miss.length?`，没找到 ${miss.length} 个在职员工（${miss.slice(0,3).join('、')}${miss.length>3?'…':''}）`:''}`);
 }
 async function saveBatch(submit){
   $('batchErr').textContent='';
-  if(!batchItems.length){ $('batchErr').textContent='先加人（按部门全员 or 粘贴名单）'; return; }
+  if(!batchItems.length){ $('batchErr').textContent='先选人：左边按部门挑，或粘一份名单'; return; }
   const d=$('bDate').value.replace(/-/g,'');
   if(!d||d.length!==8){ $('batchErr').textContent='请选加班日期'; return; }
   const body={
-    deptId:$('bDept').value||'', deptName:$('bDept').value?($('bDept').selectedOptions[0]?.textContent||''):'',
+    deptId:'', deptName:'',
     otDate:d, begTime:$('bBeg').value, otType:$('bType').value,
     factor:parseFloat($('bFactor').value)||1, hours:parseFloat($('bHours').value)||0,
     note:$('bNote').value,
@@ -771,7 +916,6 @@ async function saveBatch(submit){
     const r=await api('/ot/api/rows/batch',{method:'POST',body:JSON.stringify(body)});
     closeBatch();
     await loadRows();
-    // 只提交"这一批刚录进去的行"，别把同一天同一时间别人的草稿一起提交
     const ids=(r.ids||[]).filter(Boolean);
     if(submit&&ids.length){
       const s=await api('/ot/api/rows/submit-batch',{method:'POST',body:JSON.stringify({ids})});
@@ -781,6 +925,27 @@ async function saveBatch(submit){
     toast(`录了 ${r.added} 条${r.skipped?'；'+r.skipped:''}`);
   }catch(e){ $('batchErr').textContent=e.message; }
 }
+
+// ---------- 待审核提醒 ----------
+async function refreshReminders(){
+  try{ remindInfo=await api('/ot/api/reminders'); }catch(e){ return; }
+  renderBanner();
+}
+function renderBanner(){
+  if(!me) return;
+  const p=remindInfo.pending||0;
+  const today=new Date().toISOString().slice(0,10);
+  if(!p||bannerOff===today){ $('otBanner').style.display='none'; return; }
+  let t=`${me.canReview?'':'(我提交的) '}还有 ${p} 条待审核`;
+  if(remindInfo.firstAuto) t+=`，最早 ${remindInfo.firstAuto} 自动通过`;
+  if(remindInfo.held) t+=`；其中 ${remindInfo.held} 条已反审核，要人工审`;
+  t+=`。规则：提交满 ${remindInfo.autoDay} 天仍没人审，第 ${remindInfo.autoDay} 天 12:00 自动通过。`;
+  $('bannerText').textContent=t;
+  $('bannerGo').style.display=me.canReview?'':'none';
+  $('otBanner').style.display='';
+}
+function closeBanner(){ bannerOff=new Date().toISOString().slice(0,10); $('otBanner').style.display='none'; }
+function gotoReview(){ const b=document.querySelector('[data-tab="review"]'); if(b) b.click(); }
 
 // ---------- 账号 ----------
 async function loadUsers(){ users=await api('/ot/api/users'); renderUsers(); }

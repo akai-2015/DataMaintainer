@@ -73,6 +73,15 @@ public sealed class WebSettings
     /// <summary>加班单网页开关。</summary>
     public bool OvertimeEnabled { get; set; } = true;
 
+    /// <summary>提交后满几天没审核，第几天中午 12:00 自动通过（3 = 提交当天算第 1 天）。0 表示不自动通过。</summary>
+    public int AutoApproveDay { get; set; } = 3;
+
+    /// <summary>自动通过时在审批意见里留的说明（可改）。</summary>
+    public string AutoApproveNote { get; set; } = "提交满 3 天未审核，系统自动通过";
+
+    /// <summary>待审核重复提醒：从提交到今天，每天这几个点提醒一次（HH:mm）。</summary>
+    public List<string> RemindTimes { get; set; } = new() { "09:00", "12:00", "17:00" };
+
     /// <summary>加班单网页所在库（留空就用考勤库）。</summary>
     public string OvertimeConnectionString { get; set; } = "";
 }
@@ -121,6 +130,18 @@ public sealed class AttendanceSettings
 
     /// <summary>采集完成后自动处理打卡数据（生成考勤汇总）。</summary>
     public bool AutoProcess { get; set; } = true;
+
+    /// <summary>
+    /// 自动把当天的打卡折成 HR 日账（timer_list）。HR 客户端那边的「打卡记录日常处理」停了以后，
+    /// 日账会一整天都是空的，所以这里按时间点自己重算。
+    /// </summary>
+    public bool AutoLedger { get; set; } = true;
+
+    /// <summary>自动处理日账的时间点（HH:mm）。写今天的，跨零点那一跑顺带收昨天的。</summary>
+    public List<string> LedgerTimes { get; set; } = new() { "12:10", "17:45", "21:50", "00:20" };
+
+    /// <summary>自动处理时，在职但当天没打卡的人也补一行缺勤（跟 HR 处理出来的人数对齐）。</summary>
+    public bool LedgerAbsentRows { get; set; } = true;
 
     /// <summary>自动处理时往前覆盖的天数（含当天）。</summary>
     public int ProcessDays { get; set; } = 7;

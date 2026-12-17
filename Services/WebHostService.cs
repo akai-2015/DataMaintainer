@@ -25,6 +25,9 @@ public sealed class WebHostService
 {
     private WebApplication? _app;
     private Timer? _collectTimer;
+    private Timer? _otTimer;
+    private string _lastRemindKey = "";
+    private string _lastAutoKey = "";
     private readonly Dictionary<string, (OvertimeService.OtUser User, DateTime Expire)> _sessions = new();
     private readonly Lock _lock = new();
 
@@ -87,6 +90,7 @@ public sealed class WebHostService
                 BaseUrl = $"http://{LocalIp()}:{p}";
                 LastError = "";
                 log.Write($"[服务] 已启动：{BaseUrl}（MCP {(config.Web.McpEnabled ? "开" : "关")} / 加班单 {(config.Web.OvertimeEnabled ? "开" : "关")}）");
+                StartOvertimeTimer();
                 return p == port
                     ? $"已启动：{BaseUrl}"
                     : $"端口 {port} 被占用，已自动改用 {p}：{BaseUrl}";
@@ -125,6 +129,8 @@ public sealed class WebHostService
     {
         _collectTimer?.Dispose();
         _collectTimer = null;
+        _otTimer?.Dispose();
+        _otTimer = null;
         if (_app is null) return;
         try
         {
@@ -138,6 +144,78 @@ public sealed class WebHostService
         _app = null;
         BaseUrl = "";
         Log?.Write("[服务] 已停止");
+    }
+
+    /// <summary>自动审核 / 待审核提醒的对外通知（主窗口拿去写日志、弹提醒）。</summary>
+    public event Action<string>? Notice;
+
+    /// <summary>每分钟看一眼加班单：到点自动通过、到点提醒待审核。</summary>
+    private void StartOvertimeTimer()
+    {
+        _otTimer?.Dispose();
+        if (Config is not { Web.OvertimeEnabled: true }) return;
+        _otTimer = new Timer(_ => _ = OtTickAsync(), null, TimeSpan.FromSeconds(15), TimeSpan.FromMinutes(1));
+    }
+
+    private async Task OtTickAsync()
+    {
+        var cfg = Config;
+        if (cfg is null || !cfg.Web.OvertimeEnabled) return;
+        var cs = ResolveOtCs(cfg);
+        if (string.IsNullOrWhiteSpace(cs)) return;
+        try
+        {
+            var day = cfg.Web.AutoApproveDay;
+            if (day > 0)
+            {
+                var n = await OvertimeService.AutoApproveAsync(cs,
+                    string.IsNullOrWhiteSpace(cfg.Web.AutoApproveNote)
+                        ? $"提交满 {day} 天未审核，系统自动通过" : cfg.Web.AutoApproveNote,
+                    CancellationToken.None);
+                if (n > 0)
+                {
+                    var key = DateTime.Now.ToString("yyyyMMdd") + "auto";
+                    if (key != _lastAutoKey)
+                    {
+                        _lastAutoKey = key;
+                        Log?.Write($"[加班单] 自动通过 {n} 条：提交满 {day} 天、12:00 后一直没人审");
+                        Notice?.Invoke($"加班单自动通过 {n} 条（提交满 {day} 天未审核）");
+                    }
+                }
+            }
+
+            // 重复提醒：每天固定几个点，只要还有待审核就提醒一次
+            var now = DateTime.Now;
+            foreach (var t in cfg.Web.RemindTimes ?? new List<string>())
+            {
+                if (!TryHm(t, out var hh, out var mm)) continue;
+                if (now.Hour != hh || now.Minute != mm) continue;
+                var key = now.ToString("yyyyMMdd") + t;
+                if (key == _lastRemindKey) continue;
+                _lastRemindKey = key;
+
+                var admin = new OvertimeService.OtUser { Login = "scheduler", Role = "admin" };
+                var (pending, first, _) = await OvertimeService.PendingAsync(cs, admin, CancellationToken.None);
+                if (pending <= 0) continue;
+                var tail = first is null ? "" : $"，最早 {first:MM-dd HH:mm} 自动通过";
+                Log?.Write($"[加班单] 提醒（{t}）：还有 {pending} 条待审核{tail}");
+                Notice?.Invoke($"加班单还有 {pending} 条待审核{tail}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log?.Write("[加班单] 自动任务出错：" + ex.Message);
+        }
+    }
+
+    private static bool TryHm(string s, out int hh, out int mm)
+    {
+        hh = -1;
+        mm = -1;
+        var p = (s ?? "").Trim().Split(':');
+        if (p.Length != 2) return false;
+        return int.TryParse(p[0], out hh) && int.TryParse(p[1], out mm)
+               && hh is >= 0 and <= 23 && mm is >= 0 and <= 59;
     }
 
     public static string LocalIp()
@@ -516,10 +594,41 @@ public sealed class WebHostService
             var user = CurrentUser(ctx);
             if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
             var cs = ResolveOtCs(Config!);
-            var dept = ctx.Request.Query["dept"].ToString();
-            var list = await OvertimeService.EmployeesAsync(cs, string.IsNullOrWhiteSpace(dept) ? null : dept,
-                CancellationToken.None);
-            return Results.Json(list.Select(e => new { id = e.EmpId, name = e.Name, dept = e.Dept }));
+            var dept = user.CanReview ? ctx.Request.Query["dept"].ToString() : (user.DeptId ?? "");
+            var kw = ctx.Request.Query["kw"].ToString();
+            var list = await OvertimeService.EmployeesAsync(cs,
+                string.IsNullOrWhiteSpace(dept) ? null : dept,
+                string.IsNullOrWhiteSpace(kw) ? null : kw, CancellationToken.None);
+            return Results.Json(list.Select(e => new
+            {
+                id = e.EmpId, name = e.Name, deptId = e.DeptId, dept = e.DeptName,
+                state = e.State, stateText = e.StateText
+            }));
+        });
+
+        // 各部门在职人数：批量录左边按部门挑人
+        app.MapGet("/ot/api/emp-depts", async (HttpContext ctx) =>
+        {
+            if (CurrentUser(ctx) is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var list = await OvertimeService.ActiveByDeptAsync(cs, CancellationToken.None);
+            return Results.Json(list.Select(d => new { id = d.DeptId, name = d.DeptName, active = d.Count }));
+        });
+
+        // 待审核 + 最早自动通过时间（页面提醒条 / 倒计时）
+        app.MapGet("/ot/api/reminders", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var (pending, first, held) = await OvertimeService.PendingAsync(cs, user, CancellationToken.None);
+            return Results.Json(new
+            {
+                pending, held,
+                firstAuto = first?.ToString("yyyy-MM-dd HH:mm") ?? "",
+                autoDay = Config?.Web.AutoApproveDay ?? 3,
+                now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+            });
         });
 
         app.MapGet("/ot/api/types", async (HttpContext ctx) =>
@@ -545,7 +654,10 @@ public sealed class WebHostService
                 r.Id, r.EmpId, r.EmpName, r.DeptId, r.DeptName, r.OtDate, r.BegTime, r.Hours,
                 r.OtType, typeText = OvertimeService.TypeText(r.OtType, types), r.Factor, r.Note,
                 r.ApproveEmp, r.Status, statusText = OvertimeService.StatusText(r.Status),
-                r.CreatedBy, createdAt = r.CreatedAt.ToString("MM-dd HH:mm"), r.ReviewedBy, r.ReviewNote
+                r.CreatedBy, createdAt = r.CreatedAt.ToString("MM-dd HH:mm"), r.ReviewedBy, r.ReviewNote,
+                autoApproveAt = r.AutoApproveAt?.ToString("MM-dd HH:mm") ?? "",
+                autoHold = r.AutoHold,
+                canUnapprove = user.IsAdmin && r.Status == "approved"
             }));
         });
 
@@ -634,7 +746,8 @@ public sealed class WebHostService
             if (b["ids"] is JsonArray arr)
                 foreach (var it in arr)
                     if (int.TryParse(it?.ToString(), out var v)) ids.Add(v);
-            var n = await OvertimeService.SubmitManyAsync(cs, user, ids, CancellationToken.None);
+            var n = await OvertimeService.SubmitManyAsync(cs, user, ids, CancellationToken.None,
+                Config?.Web.AutoApproveDay ?? 3);
             return Results.Json(new { ok = true, submitted = n });
         });
 
@@ -645,7 +758,7 @@ public sealed class WebHostService
             var cs = ResolveOtCs(Config!);
             var b = await ReadJsonAsync(ctx);
             var err = await OvertimeService.SetStatusAsync(cs, user, id, action,
-                b["note"]?.ToString() ?? "", CancellationToken.None);
+                b["note"]?.ToString() ?? "", CancellationToken.None, Config?.Web.AutoApproveDay ?? 3);
             return Results.Json(err == "" ? new { ok = true } : new { error = err });
         });
 

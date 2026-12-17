@@ -263,6 +263,13 @@
                                            FontSize="10.5" Margin="0,2,0,0" />
                             </StackPanel>
                         </Button>
+                        <Button x:Name="RailLedger" Style="{StaticResource RailItem}" Click="TabLedger_Click">
+                            <StackPanel>
+                                <TextBlock x:Name="RailLedgerTitle" Text="日账" FontSize="12.5" />
+                                <TextBlock x:Name="RailLedgerSub" Text="HR timer_list 落账情况" Style="{StaticResource Caption}"
+                                           FontSize="10.5" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
 
                     <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom">
@@ -387,6 +394,34 @@
                                     <DataGridTextColumn Header="次数" Binding="{Binding Punches}" Width="56" />
                                     <DataGridTextColumn Header="卡号" Binding="{Binding Card}" Width="82" />
                                     <DataGridTextColumn Header="判定" Binding="{Binding State}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <!-- 日账：HR 的 timer_list 里这天到底落了什么（HR 客户端处理 / 本工具补） -->
+                            <DataGrid x:Name="LedgerGrid" Visibility="Collapsed">
+                                <DataGrid.RowStyle>
+                                    <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Result}" Value="C">
+                                                <Setter Property="Background" Value="{StaticResource DangerSoft}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.RowStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="工号" Binding="{Binding EmpId}" Width="88" />
+                                    <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="92" />
+                                    <DataGridTextColumn Header="部门" Binding="{Binding Dept}" Width="86" />
+                                    <DataGridTextColumn Header="上班 1" Binding="{Binding On1}" Width="76" />
+                                    <DataGridTextColumn Header="下班 1" Binding="{Binding Off1}" Width="76" />
+                                    <DataGridTextColumn Header="上班 2" Binding="{Binding On2}" Width="76" />
+                                    <DataGridTextColumn Header="下班 2" Binding="{Binding Off2}" Width="76" />
+                                    <DataGridTextColumn Header="出勤" Binding="{Binding TotalText}" Width="64" />
+                                    <DataGridTextColumn Header="迟到" Binding="{Binding LateText}" Width="56" />
+                                    <DataGridTextColumn Header="早退" Binding="{Binding EarlyText}" Width="56" />
+                                    <DataGridTextColumn Header="缺勤" Binding="{Binding AbsentText}" Width="56" />
+                                    <DataGridTextColumn Header="状态" Binding="{Binding ResultText}" Width="72" />
+                                    <DataGridTextColumn Header="谁写的" Binding="{Binding ByText}" Width="*" />
                                 </DataGrid.Columns>
                             </DataGrid>
                         </Grid>

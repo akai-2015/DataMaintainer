@@ -27,6 +27,13 @@ public partial class MainWindow : Window
     private readonly HashSet<string> _doneSlots = new();
     private string _slotsDay = "";
 
+    /// <summary>日账（timer_list）自动处理：一分钟看一眼有没有到点。</summary>
+    private readonly DispatcherTimer _ledgerTimer = new() { Interval = TimeSpan.FromSeconds(60) };
+    private readonly HashSet<string> _ledgerSlots = new();
+    private string _ledgerDay = "";
+    private bool _ledgerBusy;
+    private string _lastLedgerMsg = "";
+
     private TargetConfig? _current;
     private bool _loading;
     private bool _scheduleOn;
@@ -88,6 +95,11 @@ public partial class MainWindow : Window
         _tick.Start();
         _attTimer.Tick += AttTimer_Tick;
         UpdateAttendanceScheduleHint();
+        _ledgerTimer.Tick += LedgerTimer_Tick;
+        if (_config.Attendance.AutoLedger) _ledgerTimer.Start();
+
+        // 加班单到点自动通过 / 待审核提醒：写日志，主窗口也留个痕迹
+        _web.Notice += msg => Dispatcher.BeginInvoke(new Action(() => _log.Write("[加班单] " + msg)));
 
         // 定时采集开着：先探一次活把在线数填上；采集只按时间点走，启动时不额外采
         if (_config.Attendance.AutoRefresh)
@@ -102,6 +114,7 @@ public partial class MainWindow : Window
         {
             _tick.Stop();
             _attTimer.Stop();
+            _ledgerTimer.Stop();
             _ = _web.StopAsync();
         };
 
@@ -687,6 +700,82 @@ public partial class MainWindow : Window
         // 探活按分钟间隔走，只为了导航上的在线数，不读库
         var probeDue = _lastProbeAt is null || (now - _lastProbeAt.Value).TotalMinutes >= Math.Max(1, a.ProbeMinutes);
         if (probeDue) await RunScheduledProbeAsync();
+    }
+
+    // ---------- 日账（timer_list）自动处理 ----------
+
+    private async void LedgerTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_ledgerBusy) return;
+        var a = _config.Attendance;
+        if (!a.AutoLedger) return;
+
+        var now = DateTime.Now;
+        var dayKey = now.ToString("yyyyMMdd");
+        if (_ledgerDay != dayKey)
+        {
+            _ledgerSlots.Clear();
+            _ledgerDay = dayKey;
+        }
+
+        foreach (var raw in a.LedgerTimes ?? new List<string>())
+        {
+            if (!TryParseHm(raw, out var t)) continue;
+            var late = (now - now.Date.Add(t)).TotalMinutes;
+            if (late < 0 || late > 30) continue;
+            var key = dayKey + "|" + t.ToString(@"hh\:mm");
+            if (!_ledgerSlots.Add(key)) continue;
+            await RunLedgerAsync(t);
+            return;
+        }
+    }
+
+    private async Task RunLedgerAsync(TimeSpan at)
+    {
+        _ledgerBusy = true;
+        try
+        {
+            var a = _config.Attendance;
+            var parts = new List<string>();
+
+            // 当天没下班之前只算已打的卡；20:00 之后（班次都结束了）才结账判缺勤、补缺勤行
+            var today = DateTime.Today.ToString("yyyyMMdd");
+            var finalToday = DateTime.Now.Hour >= 20;
+            var r1 = await AutoLedgerService.RunAsync(_config, today, a.LedgerAbsentRows, CancellationToken.None,
+                finalize: finalToday);
+            parts.Add("今天 " + r1.Summary);
+
+            // 零点那一跑，把昨天再收一遍（最后一张卡/加班跨零点都在里面），昨天一定是结账
+            if (at.Hours < 6)
+            {
+                var y = DateTime.Today.AddDays(-1).ToString("yyyyMMdd");
+                var r2 = await AutoLedgerService.RunAsync(_config, y, a.LedgerAbsentRows, CancellationToken.None);
+                parts.Add("昨天 " + r2.Summary);
+            }
+
+            _lastLedgerMsg = string.Join("；", parts);
+            _log.Write($"[日账] 自动处理 {at:hh\\:mm}：{_lastLedgerMsg}");
+            AttendancePane.OnExternalRun("日账", _lastLedgerMsg);
+        }
+        catch (Exception ex)
+        {
+            _log.Write("[日账] 自动处理失败：" + ex.Message);
+        }
+        finally
+        {
+            _ledgerBusy = false;
+        }
+    }
+
+    private static bool TryParseHm(string s, out TimeSpan t)
+    {
+        t = TimeSpan.Zero;
+        var p = (s ?? "").Trim().Split(':');
+        if (p.Length != 2) return false;
+        if (!int.TryParse(p[0], out var hh) || !int.TryParse(p[1], out var mm)) return false;
+        if (hh is < 0 or > 23 || mm is < 0 or > 59) return false;
+        t = new TimeSpan(hh, mm, 0);
+        return true;
     }
 
     private async Task RunScheduledProbeAsync()

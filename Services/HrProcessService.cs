@@ -37,6 +37,12 @@ public static class HrProcessService
         public string ExistingTotal { get; init; } = "";
         public string ExistingBy { get; init; } = "";
 
+        /// <summary>这条是「在职但当天没打卡」补出来的缺勤行。</summary>
+        public bool AbsentRow { get; init; }
+
+        /// <summary>timer_list 里那行是本工具自己写的（create_user_id = dm），可以重算覆盖。</summary>
+        public bool ExistingOwn => ExistingBy == "dm";
+
         /// <summary>上班-下班（第一段的上班卡到最后一段的下班卡，缺哪头就留空）。</summary>
         public string Span
         {
@@ -62,10 +68,13 @@ public static class HrProcessService
 
         public int ToWrite => Rows.Count(x => !x.Exists);
         public int Skipped => Rows.Count(x => x.Exists);
+        public int Owned => Rows.Count(x => x.ExistingOwn);
+        public int AbsentCount => Rows.Count(x => x.AbsentRow);
         public int Compared => Rows.Count(x => x.Exists && x.Diff != "");
         public string Summary => Error != ""
             ? Error
-            : $"今天有打卡 {Rows.Count:N0} 人：{ToWrite:N0} 人台账里还没有（可补），{Skipped:N0} 人 HR 已处理（默认不动）。";
+            : $"{Rows.Count:N0} 人：打卡 {Rows.Count - AbsentCount:N0} 人（其中台账里没有 {ToWrite:N0} 条可补）" +
+              $"，补缺勤 {AbsentCount:N0} 行，本工具写过可重算 {Owned:N0} 行，HR 已处理 {Rows.Count(x => x.Exists && !x.ExistingOwn):N0} 行默认不动。";
     }
 
     public sealed class ApplyResult
@@ -83,7 +92,62 @@ public static class HrProcessService
 
     // ---------- 试算 ----------
 
-    public static async Task<Plan> PreviewAsync(AppConfig config, string day, bool includeExisting, CancellationToken ct)
+    /// <summary>日账（timer_list）里某天已经落了什么：给「日账」页看，确认 HR/本工具到底写进去没有。</summary>
+    public sealed record LedgerRow(
+        string EmpId, string Name, string Dept, string Day, string On1, string Off1,
+        string On2, string Off2, int Total, int Late, int Early, int Absent, string Result, string By);
+
+    public static async Task<List<LedgerRow>> LedgerRowsAsync(AppConfig config, string day, CancellationToken ct)
+    {
+        var cs = AttendanceService.ResolveConnectionString(config);
+        if (string.IsNullOrWhiteSpace(cs)) return new List<LedgerRow>();
+
+        var list = new List<LedgerRow>();
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+        const string sql = """
+            select l.emp_id, isnull(e.name,''), isnull(d.dept_name, isnull(l.dept_id,'')),
+                   isnull(l.on_time_1,''), isnull(l.off_time_1,''), isnull(l.on_time_2,''), isnull(l.off_time_2,''),
+                   isnull(l.total_minute,0), isnull(l.on_late_minute,0), isnull(l.off_early_minute,0),
+                   isnull(l.absent_minute,0), isnull(l.process_result,''), isnull(l.create_user_id,'')
+              from timer_list l
+              left join emp e on e.emp_id = l.emp_id
+              left join (select dept_id, max(dept_name) dept_name from emp_dept group by dept_id) d
+                     on d.dept_id = l.dept_id
+             where l.class_date = @d
+             order by d.dept_name, l.emp_id
+            """;
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+        cmd.Parameters.AddWithValue("@d", day);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(new LedgerRow(
+                r.IsDBNull(0) ? "" : r.GetString(0).Trim(),
+                r.IsDBNull(1) ? "" : r.GetString(1),
+                r.IsDBNull(2) ? "" : r.GetString(2),
+                day,
+                Clock(r.IsDBNull(3) ? "" : r.GetString(3)),
+                Clock(r.IsDBNull(4) ? "" : r.GetString(4)),
+                Clock(r.IsDBNull(5) ? "" : r.GetString(5)),
+                Clock(r.IsDBNull(6) ? "" : r.GetString(6)),
+                r.IsDBNull(7) ? 0 : Convert.ToInt32(r.GetValue(7)),
+                r.IsDBNull(8) ? 0 : Convert.ToInt32(r.GetValue(8)),
+                r.IsDBNull(9) ? 0 : Convert.ToInt32(r.GetValue(9)),
+                r.IsDBNull(10) ? 0 : Convert.ToInt32(r.GetValue(10)),
+                r.IsDBNull(11) ? "" : r.GetString(11).Trim(),
+                r.IsDBNull(12) ? "" : r.GetString(12).Trim()));
+        }
+        return list;
+    }
+
+    /// <summary>台账里的时刻是 HHMMSS 字符串（075700），显示成 07:57。</summary>
+    private static string Clock(string raw) =>
+        raw.Length >= 4 ? $"{raw[..2]}:{raw.Substring(2, 2)}" : (raw == "" ? "—" : raw);
+
+    public static async Task<Plan> PreviewAsync(
+        AppConfig config, string day, bool includeExisting, CancellationToken ct,
+        bool includeAbsent = true, bool finalize = true)
     {
         var cs = AttendanceService.ResolveConnectionString(config);
         if (string.IsNullOrWhiteSpace(cs))
@@ -121,11 +185,45 @@ public static class HrProcessService
                     ClassId = def.ClassId,
                     GroupId = has && old!.GroupId != "" ? old.GroupId : emp.GroupId,
                     On1 = calc.On1, Off1 = calc.Off1, On2 = calc.On2, Off2 = calc.Off2,
-                    Total = calc.Total, Late = calc.Late, Early = calc.Early, Absent = calc.Absent,
+                    Total = calc.Total, Late = calc.Late, Early = calc.Early,
+                    // 当天还没下班就不算缺勤（不然中午跑一遍，全厂都成缺勤）
+                    Absent = finalize ? calc.Absent : 0,
                     Exists = has,
                     ExistingTotal = has ? old!.Total.ToString() : "",
                     ExistingBy = has ? old!.By : ""
                 });
+            }
+
+            // 补缺勤：在职、有卡号、最近 7 天打过卡或当天安排了班次，但今天一张卡都没有的人
+            // （只在这一天结账时补，不然中午一跑就把还没上班的人记成缺勤）
+            if (includeAbsent && finalize)
+            {
+                var recent = await LoadRecentPunchersAsync(conn, day, 7, ct);
+                foreach (var (empId, emp) in emps)
+                {
+                    if (punches.ContainsKey(empId)) continue;
+                    if (string.IsNullOrWhiteSpace(emp.Card)) continue;
+                    if (!recent.Contains(empId) && !assign.ContainsKey(empId)) continue;
+
+                    var classId = assign.GetValueOrDefault(empId) ?? "1";
+                    var def = classes.GetValueOrDefault(classId) ?? classes["1"];
+                    var calc = Calc(def, new List<int>());
+                    var has = existing.TryGetValue(empId, out var old);
+                    rows.Add(new PlanRow
+                    {
+                        EmpId = empId,
+                        Name = emp.Name,
+                        Card = emp.Card,
+                        DeptId = emp.DeptId,
+                        ClassId = def.ClassId,
+                        GroupId = has && old!.GroupId != "" ? old.GroupId : emp.GroupId,
+                        Total = 0, Late = 0, Early = 0, Absent = calc.Absent,
+                        Exists = has,
+                        ExistingTotal = has ? old!.Total.ToString() : "",
+                        ExistingBy = has ? old!.By : "",
+                        AbsentRow = true
+                    });
+                }
             }
 
             var list = includeExisting ? rows : rows.Where(r => !r.Exists).ToList();
@@ -145,7 +243,8 @@ public static class HrProcessService
     // ---------- 写入 ----------
 
     public static async Task<ApplyResult> ApplyAsync(
-        AppConfig config, string day, IReadOnlyList<PlanRow> rows, bool overwrite, CancellationToken ct)
+        AppConfig config, string day, IReadOnlyList<PlanRow> rows, bool overwrite, CancellationToken ct,
+        bool recomputeOwn = true)
     {
         var cs = AttendanceService.ResolveConnectionString(config);
         if (string.IsNullOrWhiteSpace(cs))
@@ -153,9 +252,10 @@ public static class HrProcessService
         if (rows.Count == 0)
             return new ApplyResult { Error = "没有要写的行。" };
 
-        var target = rows.Where(r => overwrite || !r.Exists).ToList();
+        // 能写谁：台账里没有的（新增）、overwrite 时连 HR 的一起、或者本工具自己写过的行（重算覆盖）
+        var target = rows.Where(r => !r.Exists || overwrite || (recomputeOwn && r.ExistingOwn)).ToList();
         if (target.Count == 0)
-            return new ApplyResult { Error = "这些人在台账里都已经有了，按设置没有覆盖。" };
+            return new ApplyResult { Error = "这些人在台账里都已经有了（HR 处理过），按设置不动。" };
 
         var backupDir = Path.Combine(AppContext.BaseDirectory, "Backups", "timer_list");
         Directory.CreateDirectory(backupDir);
@@ -221,38 +321,34 @@ public static class HrProcessService
     private static async Task<int> UpsertAsync(
         SqlConnection conn, string day, string createDate, PlanRow r, bool overwrite, CancellationToken ct)
     {
-        var sql = overwrite
-            ? """
+        // 台账里已经有这个人：只在允许覆盖、或那行本来是本工具写的（dm）时才更新；
+        // 没有：插入一行。@pr 是「结果」码，旧系统日账按它显示缺勤（C），跟 HR 的口径对齐。
+        const string sql = """
+            if exists(select 1 from timer_list where class_date=@d and emp_id=@emp)
+            begin
               update timer_list set
                  card_no=@card, class_id=@cls, dept_id=@dept, group_id=@grp, create_date=@cd, create_user_id='dm',
                  on_date=@ond, on_time_1=@on1, off_time_1=@off1, on_time_2=@on2, off_time_2=@off2,
                  total_minute=@total, on_late_minute=@late, off_early_minute=@early, absent_minute=@absent,
+                 process_result=@pr,
                  adjust_flag=0, overtime_minute=0, factor_overtime_minute=0
-               where class_date=@d and emp_id=@emp;
-              if @@rowcount = 0
-                insert into timer_list
-                   (emp_id, class_date, card_no, class_id, dept_id, group_id, create_date, create_user_id,
-                    on_date, on_time_1, off_time_1, on_time_2, off_time_2,
-                    total_minute, on_late_minute, off_early_minute, absent_minute,
-                    adjust_flag, overtime_minute, factor_overtime_minute)
-                values (@emp, @d, @card, @cls, @dept, @grp, @cd, 'dm',
-                    @ond, @on1, @off1, @on2, @off2,
-                    @total, @late, @early, @absent,
-                    0, 0, 0);
-              select 1;
-              """
-            : """
+               where class_date=@d and emp_id=@emp and (@over=1 or create_user_id='dm');
+              select @@rowcount;
+            end
+            else
+            begin
               insert into timer_list
                  (emp_id, class_date, card_no, class_id, dept_id, group_id, create_date, create_user_id,
                   on_date, on_time_1, off_time_1, on_time_2, off_time_2,
                   total_minute, on_late_minute, off_early_minute, absent_minute,
-                  adjust_flag, overtime_minute, factor_overtime_minute)
+                  adjust_flag, overtime_minute, factor_overtime_minute, process_result)
               values (@emp, @d, @card, @cls, @dept, @grp, @cd, 'dm',
                   @ond, @on1, @off1, @on2, @off2,
                   @total, @late, @early, @absent,
-                  0, 0, 0);
+                  0, 0, 0, @pr);
               select 1;
-              """;
+            end
+            """;
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
         cmd.Parameters.AddWithValue("@emp", r.EmpId);
@@ -271,8 +367,10 @@ public static class HrProcessService
         cmd.Parameters.AddWithValue("@late", r.Late);
         cmd.Parameters.AddWithValue("@early", r.Early);
         cmd.Parameters.AddWithValue("@absent", r.Absent);
+        cmd.Parameters.AddWithValue("@pr", r.Absent > 0 ? "C" : "");
+        cmd.Parameters.AddWithValue("@over", overwrite ? 1 : 0);
         var o = await cmd.ExecuteScalarAsync(ct);
-        return o is null ? 0 : 1;
+        return o is null ? 0 : Convert.ToInt32(o);
     }
 
     private static string Hhmm(string raw) => raw.Length >= 4 ? raw[..4] : raw;
@@ -404,12 +502,40 @@ public static class HrProcessService
         return map;
     }
 
+    /// <summary>最近 N 天（不含当天）打过卡的人：用来判断谁还算「在岗」，别把长期请假/外派的人补成缺勤。</summary>
+    private static async Task<HashSet<string>> LoadRecentPunchersAsync(
+        SqlConnection conn, string day, int backDays, CancellationToken ct)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!DateTime.TryParseExact(day, "yyyyMMdd", null,
+                System.Globalization.DateTimeStyles.None, out var d))
+            return set;
+        var from = d.AddDays(-backDays).ToString("yyyyMMdd");
+        var to = d.AddDays(-1).ToString("yyyyMMdd");
+        const string sql = """
+            select distinct e.emp_id
+              from timer_original_rec a
+              join emp e on e.emp_card_no = a.card_no
+             where a.mark_date between @f and @t
+            """;
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
+        cmd.Parameters.AddWithValue("@f", from);
+        cmd.Parameters.AddWithValue("@t", to);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            var id = r.IsDBNull(0) ? "" : r.GetString(0).Trim();
+            if (id != "") set.Add(id);
+        }
+        return set;
+    }
+
     private static async Task<Dictionary<string, EmpRow>> LoadEmpsAsync(SqlConnection conn, CancellationToken ct)
     {
         var map = new Dictionary<string, EmpRow>(StringComparer.OrdinalIgnoreCase);
         await using var cmd = new SqlCommand(
-            "select emp_id, isnull(name,''), isnull(emp_card_no,''), isnull(dept_id,''), isnull(cross_group_id,'') from emp",
-            conn) { CommandTimeout = 120 };
+            "select emp_id, isnull(name,''), isnull(emp_card_no,''), isnull(dept_id,''), isnull(cross_group_id,'') " +
+            "from emp where isnull(state,'') <> 'F'", conn) { CommandTimeout = 120 };
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
