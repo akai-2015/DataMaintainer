@@ -47,6 +47,12 @@
   thead th{position:sticky;top:0;background:#fff;z-index:2;box-shadow:inset 0 -1px 0 var(--line)}
   .tscroll{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;border-radius:12px}
   #rowTable{min-width:1120px}
+  /* 操作列钉在右边：窄屏也能直接点「通过 / 驳回 / 删」，不用横向拖到底 */
+  #rowTable th:last-child,#rowTable td:last-child{position:sticky;right:0;background:#fff;z-index:1;
+    box-shadow:-8px 0 10px -8px rgba(15,35,80,.25)}
+  #rowTable tbody tr:hover td:last-child{background:#fafcff}
+  #rowTable th:first-child,#rowTable td:first-child{position:sticky;left:0;background:#fff;z-index:1}
+  #rowTable thead th:last-child{z-index:3}
   #userTable{min-width:600px}
   .empty{padding:36px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px;background:#fbfdff}
   .mask{position:fixed;inset:0;background:rgba(18,28,45,.38);display:none;place-items:center;padding:20px;z-index:50;
@@ -377,11 +383,28 @@ NO244,4"></textarea>
   </div>
 </div>
 
+<!-- 通用确认（替代浏览器原生 confirm/prompt） -->
+<div class="mask" id="askMask">
+  <div class="modal" style="width:min(460px,94vw)">
+    <div class="modal-head"><h2 id="askTitle">确认</h2><button class="x" onclick="closeAsk(false)">✕</button></div>
+    <div class="modal-body">
+      <div class="hint" id="askText" style="margin-bottom:8px"></div>
+      <label class="f" id="askNoteWrap">意见 / 原因<textarea id="askNote" rows="2"></textarea></label>
+      <div class="err" id="askErr"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" onclick="closeAsk(false)">取消</button>
+      <button class="btn primary" id="askOk" onclick="closeAsk(true)">确定</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
 let me=null, rows=[], depts=[], emps=[], types=[], users=[], tab='mine', sel=new Set();
-let editingId=0, batchItems=[], editingUserId=0, kwTimer=0;
+let editingId=0, batchItems=[], editingUserId=0, kwTimer=0, askResolve=null;
+let stats={records:0,people:0,pending:0,hours:0};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(t){const el=$('toast');el.textContent=t;el.classList.add('on');setTimeout(()=>el.classList.remove('on'),2200);}
@@ -394,6 +417,40 @@ async function api(url,opt){
 }
 function showLogin(){$('loginView').style.display='grid';$('appView').classList.remove('on');}
 function showApp(){$('loginView').style.display='none';$('appView').classList.add('on');}
+
+// 页面内的确认框：返回 Promise，确定 → {note}，取消 → null
+function askDialog(o){
+  o=o||{};
+  return new Promise(res=>{
+    askResolve=res;
+    $('askTitle').textContent=o.title||'确认';
+    $('askText').textContent=o.text||'';
+    $('askText').style.display=o.text?'':'none';
+    $('askNoteWrap').style.display=o.note?'':'none';
+    $('askNote').value='';
+    $('askNote').placeholder=o.notePlaceholder||'';
+    $('askErr').textContent='';
+    const ok=$('askOk');
+    ok.textContent=o.okText||'确定';
+    ok.className='btn '+(o.danger?'danger':'primary');
+    $('askMask').classList.add('on');
+    setTimeout(()=>{ (o.note?$('askNote'):ok).focus(); },60);
+  });
+}
+function closeAsk(ok){
+  const res=askResolve; askResolve=null;
+  $('askMask').classList.remove('on');
+  if(!res) return;
+  if(!ok){ res(null); return; }
+  res({note:($('askNote').value||'').trim()});
+}
+$('askNote').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){ e.preventDefault(); closeAsk(true); }
+  if(e.key==='Escape'){ e.preventDefault(); closeAsk(false); }
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&$('askMask').classList.contains('on')) closeAsk(false);
+});
 
 async function boot(){
   try{ me=await api('/ot/api/me'); }catch(e){ showLogin(); return; }
@@ -455,6 +512,7 @@ document.querySelectorAll('#tabs button').forEach(b=>{
     const sub={mine:'一人一行，字段跟老 HR 对齐',review:'主管 / 管理员在这里通过或驳回',users:'给各部门文员开账号、停用离职账号'}[tab]||'';
     $('pageTitle').textContent=title; $('pageSub').textContent=sub;
     if(tab==='review') $('fStatus').value='submitted';
+    else if(tab==='mine') $('fStatus').value='all';   // 从「待审核」切回来别把状态筛选留着，否则像是数据没了
     if(isUsers){ await loadUsers(); $('userFilter').value=''; }
     else await loadRows();
   };
@@ -474,7 +532,13 @@ function debounceLoad(){ clearTimeout(kwTimer); kwTimer=setTimeout(loadRows,320)
 async function loadRows(){
   rows=await api('/ot/api/rows?'+qs());
   sel.clear();
-  renderRows(); renderStats();
+  renderRows();
+  await refreshStats();
+}
+async function refreshStats(){
+  try{ stats=await api('/ot/api/stats?month='+new Date().toISOString().slice(0,7).replace('-','')); }
+  catch(e){ stats={records:0,people:0,pending:0,hours:0}; }
+  renderStats();
 }
 function fmtDay(d){return d&&d.length===8?`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`:d||'';}
 function fmtBeg(b){return b&&b.length>=4?`${b.slice(0,2)}:${b.slice(2,4)}`:'';}
@@ -519,13 +583,9 @@ function toggleAll(box){
   renderRows();
 }
 function renderStats(){
-  const m=new Date().toISOString().slice(0,7).replace('-','');
-  const cur=rows.filter(r=>r.otDate.startsWith(m));
-  const okH=cur.filter(r=>r.status==='approved').reduce((s,r)=>s+r.hours,0);
-  const people=new Set(cur.map(r=>r.empId)).size;
-  const pending=rows.filter(r=>r.status==='submitted').length;
+  const records=stats.records||0, people=stats.people||0, pending=stats.pending||0, okH=stats.hours||0;
   $('statBar').innerHTML=`
-    <div class="box"><div class="k">本月记录</div><div class="v">${cur.length}</div></div>
+    <div class="box"><div class="k">本月记录</div><div class="v">${records}</div></div>
     <div class="box"><div class="k">涉及人数</div><div class="v">${people}</div></div>
     <div class="box"><div class="k">待审核</div><div class="v" style="color:var(--warn)">${pending}</div></div>
     <div class="box"><div class="k">本月已通过工时</div><div class="v">${okH.toFixed(1)}<small> h</small></div></div>`;
@@ -576,12 +636,14 @@ async function saveRow(submit){
   const empId=$('eEmp').value.trim();
   if(!empId){ $('editErr').textContent='请选员工（工号）'; return; }
   const e=emps.find(x=>String(x.id).toLowerCase()===empId.toLowerCase());
+  if(!e){ $('editErr').textContent=`工号「${empId}」不在员工表里，请从下拉候选里选`; $('eEmp').focus(); return; }
   const d=$('eDate').value.replace(/-/g,'');
   if(!d||d.length!==8){ $('editErr').textContent='请选加班日期'; return; }
+  const deptSel=$('eDept');
   const body={
     id:editingId,
-    empId:e?e.id:empId, empName:e?e.name:'',
-    deptId:$('eDept').value||(e?undefined:''), deptName:$('eDept').selectedOptions[0]?.textContent||'',
+    empId:e.id, empName:e.name,
+    deptId:deptSel.value||'', deptName:deptSel.value?(deptSel.selectedOptions[0]?.textContent||''):'',
     otDate:d, begTime:$('eBeg').value,
     hours:parseFloat($('eHours').value)||0,
     otType:$('eType').value, factor:parseFloat($('eFactor').value)||1,
@@ -603,23 +665,33 @@ async function saveRow(submit){
 async function doAction(id,action,silent){
   let note='';
   if(action==='approve'||action==='reject'){
-    const t=action==='approve'?'通过这条加班记录？（可留意见）':'驳回这条，写个原因：';
-    note=prompt(t,'')??'';
-    if(action==='reject'&&!note){ toast('驳回要写原因'); return; }
+    const ok=action==='approve';
+    const r=await askDialog({
+      title: ok?'通过这条加班记录？':'驳回这条加班记录',
+      text: ok?'通过后会计入「本月已通过工时」；有意见可以写在下面，留空也行。':'驳回必须写清原因，填单人能看到这句话。',
+      note:true, notePlaceholder: ok?'意见（可留空）':'驳回原因（必填）',
+      okText: ok?'通过':'驳回', danger:!ok
+    });
+    if(!r) return;
+    note=r.note;
+    if(!ok&&!note){ toast('驳回要写原因'); return; }
   }
-  if(action==='delete'&&!confirm('删掉这条草稿？')) return;
+  if(action==='delete'){
+    const r=await askDialog({title:'删掉这条草稿？',text:'删了就没了，提交过的记录删不掉。',okText:'删除',danger:true});
+    if(!r) return;
+  }
   try{
     await api(`/ot/api/rows/${id}/${action}`,{method:'POST',body:JSON.stringify({note})});
     await loadRows();
     if(!silent) toast('已处理');
-  }catch(e){ alert(e.message); }
+  }catch(e){ toast(e.message); }
 }
 async function submitSelected(){
   if(!sel.size) return;
   try{
     const r=await api('/ot/api/rows/submit-batch',{method:'POST',body:JSON.stringify({ids:[...sel]})});
     await loadRows(); toast(`已提交 ${r.submitted} 条`);
-  }catch(e){ alert(e.message); }
+  }catch(e){ toast(e.message); }
 }
 function exportCsv(){ location.href='/ot/api/rows.csv?'+qs(); }
 
@@ -689,7 +761,7 @@ async function saveBatch(submit){
   const d=$('bDate').value.replace(/-/g,'');
   if(!d||d.length!==8){ $('batchErr').textContent='请选加班日期'; return; }
   const body={
-    deptId:$('bDept').value, deptName:$('bDept').selectedOptions[0]?.textContent||'',
+    deptId:$('bDept').value||'', deptName:$('bDept').value?($('bDept').selectedOptions[0]?.textContent||''):'',
     otDate:d, begTime:$('bBeg').value, otType:$('bType').value,
     factor:parseFloat($('bFactor').value)||1, hours:parseFloat($('bHours').value)||0,
     note:$('bNote').value,
@@ -699,13 +771,12 @@ async function saveBatch(submit){
     const r=await api('/ot/api/rows/batch',{method:'POST',body:JSON.stringify(body)});
     closeBatch();
     await loadRows();
-    if(submit){
-      const target=rows.filter(x=>x.status==='draft'&&x.otDate===d&&fmtBeg(x.begTime)===$('bBeg').value);
-      if(target.length){
-        const s=await api('/ot/api/rows/submit-batch',{method:'POST',body:JSON.stringify({ids:target.map(x=>x.id)})});
-        toast(`录了 ${r.added} 条，已提交 ${s.submitted} 条${r.skipped?'；'+r.skipped:''}`);
-        await loadRows(); return;
-      }
+    // 只提交"这一批刚录进去的行"，别把同一天同一时间别人的草稿一起提交
+    const ids=(r.ids||[]).filter(Boolean);
+    if(submit&&ids.length){
+      const s=await api('/ot/api/rows/submit-batch',{method:'POST',body:JSON.stringify({ids})});
+      toast(`录了 ${r.added} 条，已提交 ${s.submitted} 条${r.skipped?'；'+r.skipped:''}`);
+      await loadRows(); return;
     }
     toast(`录了 ${r.added} 条${r.skipped?'；'+r.skipped:''}`);
   }catch(e){ $('batchErr').textContent=e.message; }

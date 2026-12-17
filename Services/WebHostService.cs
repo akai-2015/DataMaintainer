@@ -549,6 +549,17 @@ public sealed class WebHostService
             }));
         });
 
+        // 本月总览（不受筛选和标签页影响）
+        app.MapGet("/ot/api/stats", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var m = ctx.Request.Query["month"].ToString();
+            var (records, people, pending, hours) = await OvertimeService.MonthStatsAsync(cs, user, m, CancellationToken.None);
+            return Results.Json(new { records, people, pending, hours });
+        });
+
         app.MapPost("/ot/api/rows", async (HttpContext ctx) =>
         {
             var user = CurrentUser(ctx);
@@ -602,14 +613,14 @@ public sealed class WebHostService
                     people.Add((it["empId"]?.ToString() ?? "", it["empName"]?.ToString() ?? "",
                         double.TryParse(it["hours"]?.ToString(), out var h) ? h : 0));
 
-            var (added, skipped) = await OvertimeService.SaveBatchAsync(cs, user, deptId, deptName,
+            var (added, skipped, ids) = await OvertimeService.SaveBatchAsync(cs, user, deptId, deptName,
                 b["otDate"]?.ToString() ?? "", b["begTime"]?.ToString() ?? "18:00",
                 b["otType"]?.ToString() ?? "A",
                 double.TryParse(b["factor"]?.ToString(), out var bf) ? bf : 1,
                 double.TryParse(b["hours"]?.ToString(), out var bh) ? bh : 0,
                 b["note"]?.ToString() ?? "", people, CancellationToken.None);
 
-            return Results.Json(new { ok = true, added, skipped });
+            return Results.Json(new { ok = true, added, skipped, ids });
         });
 
         // 勾选多条一起提交

@@ -275,8 +275,14 @@ public static class OvertimeService
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
 
+        login = (login ?? "").Trim();
+        if (login == "") return "登录账号不能为空";
+        if (login.Length < 2 || login.Length > 20) return "登录账号 2~20 个字符";
+        if (role is not ("admin" or "manager" or "clerk")) return "角色只能是 admin / manager / clerk";
         if (id <= 0)
         {
+            if (!string.IsNullOrWhiteSpace(pwd) && pwd.Length < 6) return "密码至少 6 位";
+            if (!string.IsNullOrWhiteSpace(pwd) && pwd.Length > 64) return "密码最长 64 位";
             await using var exists = new SqlCommand("select count(*) from dm_ot_user where login=@l", conn);
             exists.Parameters.AddWithValue("@l", login.Trim());
             if (Convert.ToInt32(await exists.ExecuteScalarAsync(ct)) > 0) return "登录名已存在";
@@ -298,6 +304,7 @@ public static class OvertimeService
         }
 
         var set = "display_name=@d, dept_id=@di, dept_name=@dn, role=@r, active=@a";
+        if (!string.IsNullOrWhiteSpace(pwd) && (pwd.Length < 6 || pwd.Length > 64)) return "密码 6~64 位";
         if (!string.IsNullOrWhiteSpace(pwd))
         {
             var (hash, salt) = Hash(pwd);
@@ -367,6 +374,30 @@ public static class OvertimeService
         return "";
     }
 
+
+    /// <summary>本月总览，跟筛选条件/标签页无关（切到「待审核」数字也不该变）。</summary>
+    public static async Task<(int Records, int People, int Pending, double ApprovedHours)> MonthStatsAsync(
+        string cs, OtUser user, string? month, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(month) || month.Length != 6) month = DateTime.Today.ToString("yyyyMM");
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+        var sql = "select count(*), count(distinct emp_id), " +
+                  "isnull(sum(case when status='submitted' then 1 else 0 end),0), " +
+                  "isnull(sum(case when status='approved' then hours else 0 end),0) " +
+                  "from dm_ot where ot_date like @m + '%'";
+        if (!user.CanReview) sql += " and created_by=@me";
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+        cmd.Parameters.AddWithValue("@m", month);
+        if (!user.CanReview) cmd.Parameters.AddWithValue("@me", user.Login);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        if (!await r.ReadAsync(ct)) return (0, 0, 0, 0);
+        var rec = r.IsDBNull(0) ? 0 : r.GetInt32(0);
+        var ppl = r.IsDBNull(1) ? 0 : r.GetInt32(1);
+        var pend = r.IsDBNull(2) ? 0 : Convert.ToInt32(r.GetValue(2));
+        var hrs = r.IsDBNull(3) ? 0 : Convert.ToDouble(r.GetValue(3));
+        return (rec, ppl, pend, hrs);
+    }
 
     public static async Task<List<(string DeptId, string DeptName)>> DeptsAsync(string cs, CancellationToken ct)
     {
@@ -536,6 +567,15 @@ public static class OvertimeService
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
 
+        // 工号必须是员工表里的人（老 HR 口径：加班单只认在职员工），姓名/部门一律按员工表回填
+        var emp = await FindEmployeeAsync(conn, empId, ct);
+        if (emp is null)
+            return $"工号「{empId.Trim()}」不在员工表里，请从下拉候选里选；新员工先让 HR 建档";
+        empId = emp.Value.EmpId;
+        empName = emp.Value.Name;
+        if (string.IsNullOrWhiteSpace(deptId)) deptId = emp.Value.DeptId;
+        if (string.IsNullOrWhiteSpace(deptName) || deptName.Trim() == "（不指定）") deptName = emp.Value.DeptName;
+
         if (id > 0)
         {
             await using var own = new SqlCommand("select status, created_by from dm_ot where id=@id", conn);
@@ -578,20 +618,25 @@ public static class OvertimeService
         return "";
     }
 
-    /// <summary>批量录：一次给一天，多人多行。返回 (进库行数, 跳过说明)。</summary>
-    public static async Task<(int Added, string Skipped)> SaveBatchAsync(
+    /// <summary>批量录：一次给一天，多人多行。返回 (进库行数, 跳过说明, 新行 id)。</summary>
+    public static async Task<(int Added, string Skipped, List<int> Ids)> SaveBatchAsync(
         string cs, OtUser user, string deptId, string deptName, string otDate, string begTime,
         string otType, double factor, double defaultHours, string note,
         List<(string EmpId, string EmpName, double Hours)> rows, CancellationToken ct)
     {
+        var ids = new List<int>();
         otDate = NormalizeDate(otDate);
-        if (otDate == "") return (0, "加班日期不对");
+        if (otDate == "") return (0, "加班日期不对", ids);
         var bt = NormalizeTime(begTime);
-        if (bt == "") return (0, "开始时间不对");
-        if (rows.Count == 0) return (0, "没有可录的人");
+        if (bt == "") return (0, "开始时间不对", ids);
+        if (rows.Count == 0) return (0, "没有可录的人", ids);
+        if (factor < 0 || factor > 5) return (0, "倍数填 0~5 之间", ids);
 
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
+
+        // 员工表：批量录同样只认在职员工，姓名/部门按表回填
+        var known = await LoadEmployeeMapAsync(conn, ct);
 
         var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         await using (var ex = new SqlCommand("select emp_id from dm_ot where ot_date=@d and beg_time=@b", conn))
@@ -604,20 +649,72 @@ public static class OvertimeService
 
         var added = 0;
         var dup = 0;
+        var unknown = new List<string>();
         foreach (var it in rows.Where(x => !string.IsNullOrWhiteSpace(x.EmpId)))
         {
-            if (!have.Add(it.EmpId.Trim())) { dup++; continue; }
+            if (!known.TryGetValue(it.EmpId.Trim(), out var emp)) { unknown.Add(it.EmpId.Trim()); continue; }
+            if (!have.Add(emp.EmpId)) { dup++; continue; }
             var hrs = it.Hours > 0 ? it.Hours : defaultHours;
             if (hrs <= 0) continue;
+            if (hrs > 24) hrs = 24;
+            var rowDeptId = string.IsNullOrWhiteSpace(deptId) ? emp.DeptId : deptId;
+            var rowDeptName = string.IsNullOrWhiteSpace(deptName) || deptName.Trim() == "（不指定）"
+                ? emp.DeptName : deptName;
+
             await using var ins = new SqlCommand(
                 "insert into dm_ot(emp_id,emp_name,dept_id,dept_name,ot_date,beg_time,hours,ot_type,factor,note,status,created_by)" +
-                " values(@e,@n,@di,@dn,@d,@b,@h,@t,@f,@r,'draft',@by)", conn);
-            BindRow(ins, it.EmpId, it.EmpName, deptId, deptName, otDate, bt, hrs, otType, factor, note);
+                " values(@e,@n,@di,@dn,@d,@b,@h,@t,@f,@r,'draft',@by); select cast(scope_identity() as int);", conn);
+            BindRow(ins, emp.EmpId, emp.Name, rowDeptId, rowDeptName, otDate, bt, hrs, otType, factor, note);
             ins.Parameters.AddWithValue("@by", user.Login);
-            await ins.ExecuteNonQueryAsync(ct);
+            ids.Add(Convert.ToInt32(await ins.ExecuteScalarAsync(ct)));
             added++;
         }
-        return (added, dup > 0 ? $"跳过 {dup} 人（同一天同一开始时间已有记录）" : "");
+
+        var parts = new List<string>();
+        if (dup > 0) parts.Add($"跳过 {dup} 人（同一天同一开始时间已有记录）");
+        if (unknown.Count > 0)
+            parts.Add($"跳过 {unknown.Count} 人「{string.Join("、", unknown.Take(5))}{(unknown.Count > 5 ? "…" : "")}」不在员工表里");
+        return (added, string.Join("；", parts), ids);
+    }
+
+    /// <summary>员工表全量（工号大小写不敏感），批量录与校验共用。</summary>
+    private static async Task<Dictionary<string, (string EmpId, string Name, string DeptId, string DeptName)>>
+        LoadEmployeeMapAsync(SqlConnection conn, CancellationToken ct)
+    {
+        var map = new Dictionary<string, (string, string, string, string)>(StringComparer.OrdinalIgnoreCase);
+        await using var cmd = new SqlCommand(
+            "select e.emp_id, isnull(e.name,''), isnull(e.dept_id,''), isnull(d.dept_name, isnull(e.dept_id,'')) " +
+            "from emp e left join (select dept_id, max(dept_name) dept_name from emp_dept group by dept_id) d " +
+            "on d.dept_id = e.dept_id", conn) { CommandTimeout = 60 };
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            var id = r.IsDBNull(0) ? "" : r.GetString(0).Trim();
+            if (id == "") continue;
+            map[id] = (id,
+                r.IsDBNull(1) ? "" : r.GetString(1),
+                r.IsDBNull(2) ? "" : r.GetString(2).Trim(),
+                r.IsDBNull(3) ? "" : r.GetString(3));
+        }
+        return map;
+    }
+
+    /// <summary>按工号找一个人；找不到返回 null。</summary>
+    private static async Task<(string EmpId, string Name, string DeptId, string DeptName)?> FindEmployeeAsync(
+        SqlConnection conn, string empId, CancellationToken ct)
+    {
+        await using var cmd = new SqlCommand(
+            "select top 1 e.emp_id, isnull(e.name,''), isnull(e.dept_id,''), isnull(d.dept_name, isnull(e.dept_id,'')) " +
+            "from emp e left join (select dept_id, max(dept_name) dept_name from emp_dept group by dept_id) d " +
+            "on d.dept_id = e.dept_id where upper(e.emp_id) = upper(@e)", conn) { CommandTimeout = 30 };
+        cmd.Parameters.AddWithValue("@e", empId.Trim());
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        if (!await r.ReadAsync(ct)) return null;
+        return (
+            r.IsDBNull(0) ? empId.Trim() : r.GetString(0).Trim(),
+            r.IsDBNull(1) ? "" : r.GetString(1),
+            r.IsDBNull(2) ? "" : r.GetString(2).Trim(),
+            r.IsDBNull(3) ? "" : r.GetString(3));
     }
 
     private static void BindRow(SqlCommand cmd, string empId, string empName, string deptId, string deptName,
