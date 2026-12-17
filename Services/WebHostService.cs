@@ -80,9 +80,10 @@ public sealed class WebHostService
                 var app = builder.Build();
                 MapMcp(app);
                 MapOvertime(app);
+                MapEmployee(app);
 
                 app.MapGet("/", () => Results.Text(
-                    $"数据维护助手服务在跑。\nMCP: http://{LocalIp()}:{p}/mcp\n加班单: http://{LocalIp()}:{p}/ot\n",
+                    $"数据维护助手服务在跑。\nMCP: http://{LocalIp()}:{p}/mcp\n加班单: http://{LocalIp()}:{p}/ot\n人员信息: http://{LocalIp()}:{p}/emp\n",
                     "text/plain", Encoding.UTF8));
 
                 await app.StartAsync();
@@ -859,6 +860,143 @@ public sealed class WebHostService
             return Results.Json(err == "" ? new { ok = true } : new { error = err });
         });
     }
+
+    // ---------- 人员信息网页 ----------
+
+    /// <summary>
+    /// /emp 人员信息（只读）：在职 / 本月入职 / 本月离职 / 已离职 明细。
+    /// 账号跟加班单共用一套（dm_ot_user + 同一个 ot_sid 会话），
+    /// 管理员、主管看全部；文员只看自己部门。
+    /// </summary>
+    private void MapEmployee(WebApplication app)
+    {
+        static bool On(AppConfig? cfg) => cfg is not { Web.OvertimeEnabled: true };
+
+        app.MapGet("/emp", () =>
+        {
+            if (On(Config)) return Results.Text("人员信息网页跟着加班单开关走，请先到「设置 → 接口与网页」打开加班单网页。", "text/plain", Encoding.UTF8);
+            return Results.Content(LoadHtml("emp.html"), "text/html; charset=utf-8");
+        });
+
+        app.MapPost("/emp/api/login", async (HttpContext ctx) =>
+        {
+            var cs = ResolveOtCs(Config!);
+            if (string.IsNullOrWhiteSpace(cs)) return Results.Json(new { error = "没配置数据库" });
+            var body = await ReadJsonAsync(ctx);
+            var user = await OvertimeService.LoginAsync(cs, body["login"]?.ToString() ?? "",
+                body["pwd"]?.ToString() ?? "", CancellationToken.None);
+            if (user is null || !user.Active) return Results.Json(new { error = "账号或密码不对（或已停用）" });
+            if (!user.CanReview && string.IsNullOrWhiteSpace(user.DeptId))
+                return Results.Json(new { error = "这个账号没绑部门，看不了人员信息，请让管理员绑定部门" });
+
+            var sid = Guid.NewGuid().ToString("N");
+            lock (_lock) _sessions[sid] = (user, DateTime.Now.AddHours(10));
+            ctx.Response.Cookies.Append("ot_sid", sid, new CookieOptions
+            {
+                HttpOnly = true,
+                SameSite = SameSiteMode.Lax,
+                Expires = DateTimeOffset.Now.AddHours(10)
+            });
+            return Results.Json(Me(user));
+        });
+
+        app.MapGet("/emp/api/me", (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            return user is null ? Results.Json(new { error = "未登录" }, statusCode: 401) : Results.Json(Me(user));
+        });
+
+        app.MapPost("/emp/api/logout", (HttpContext ctx) =>
+        {
+            if (ctx.Request.Cookies.TryGetValue("ot_sid", out var sid))
+                lock (_lock) _sessions.Remove(sid);
+            ctx.Response.Cookies.Delete("ot_sid");
+            return Results.Json(new { ok = true });
+        });
+
+        // 部门（带在职人数）+ 辅助分组
+        app.MapGet("/emp/api/meta", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var depts = await OvertimeService.ActiveByDeptAsync(cs, CancellationToken.None);
+            var groups = await GroupShiftService.LoadAsync(cs, CancellationToken.None);
+            return Results.Json(new
+            {
+                depts = depts.Select(d => new { id = d.DeptId, name = d.DeptName, active = d.Count }),
+                groups = groups.Select(g => new { id = g.GroupId, name = g.Name, count = g.Count }),
+                month = DateTime.Today.ToString("yyyyMM")
+            });
+        });
+
+        app.MapGet("/emp/api/stats", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var dept = ScopedDept(user, ctx.Request.Query["dept"].ToString());
+            var st = await EmployeeService.StatsAsync(cs, ctx.Request.Query["month"].ToString(), dept, CancellationToken.None);
+            return Results.Json(new
+            {
+                st.Month, st.Total, st.Active, st.Probation, st.Contract, st.PartTime, st.LeftTotal,
+                st.HireMonth, st.LeaveMonth, st.HirePrev, st.LeavePrev, st.Net,
+                byDept = st.ByDept.Select(x => new { name = x.DeptName, count = x.Count }),
+                byGroup = st.ByGroup.Select(x => new { name = x.GroupName, count = x.Count }),
+                trend = st.Trend.Select(x => new { month = x.Month, hire = x.Hire, leave = x.Leave })
+            });
+        });
+
+        app.MapGet("/emp/api/rows", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var q = ctx.Request.Query;
+            var dept = ScopedDept(user, q["dept"].ToString());
+            var page = int.TryParse(q["page"].ToString(), out var pg) ? pg : 1;
+            var size = int.TryParse(q["size"].ToString(), out var sz) ? sz : 50;
+            var (rows, total) = await EmployeeService.RowsAsync(cs, q["tab"].ToString(), dept,
+                q["group"].ToString(), q["kw"].ToString(), q["from"].ToString(), q["to"].ToString(),
+                q["month"].ToString(), page, size, CancellationToken.None);
+            return Results.Json(new
+            {
+                total, page, size,
+                rows = rows.Select(e => new
+                {
+                    e.EmpId, e.Name, e.SexText, e.DeptName, e.GroupId, e.GroupName, e.State,
+                    e.StateText, e.HireText, e.LeaveText, e.YearsText, e.Mobile, e.Card, e.Post, e.EmployType
+                })
+            });
+        });
+
+        app.MapGet("/emp/api/rows.csv", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.StatusCode(401);
+            var cs = ResolveOtCs(Config!);
+            var q = ctx.Request.Query;
+            var dept = ScopedDept(user, q["dept"].ToString());
+            var csv = await EmployeeService.ExportCsvAsync(cs, q["tab"].ToString(), dept,
+                q["group"].ToString(), q["kw"].ToString(), q["from"].ToString(), q["to"].ToString(),
+                q["month"].ToString(), CancellationToken.None);
+            var tab = q["tab"].ToString();
+            var name = tab switch
+            {
+                "hire" => "本月入职",
+                "leave" => "离职明细",
+                "left" => "已离职",
+                "all" => "全部人员",
+                _ => "在职人员"
+            };
+            return Results.File(new UTF8Encoding(true).GetBytes(csv), "text/csv; charset=utf-8",
+                $"{name}_{DateTime.Now:yyyyMMdd}.csv");
+        });
+    }
+
+    /// <summary>文员只能看自己部门，别的角色按传进来的部门看。</summary>
+    private static string ScopedDept(OvertimeService.OtUser user, string? dept) =>
+        user.CanReview ? (dept ?? "") : (user.DeptId ?? "");
 
     private object Me(OvertimeService.OtUser u) => new
     {

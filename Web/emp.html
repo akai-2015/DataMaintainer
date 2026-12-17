@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>人员信息 · 数据维护助手</title>
+<style>
+  :root{
+    --bg:#f4f6fa; --card:#fff; --line:#e6ebf2; --text:#1b2534; --soft:#5c6b7f; --muted:#8a97a8;
+    --accent:#3f8cff; --accent-soft:#eaf2ff; --ok:#0e9f6e; --ok-soft:#e6f7f1; --warn:#c07a00; --warn-soft:#fff5e2;
+    --danger:#d92d20; --danger-soft:#fdeceb; --radius:14px;
+    --shadow:0 1px 2px rgba(20,35,60,.06),0 8px 24px rgba(20,35,60,.06);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;color:var(--text);font:14px/1.6 "Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif;
+    background:radial-gradient(1200px 500px at 12% -10%,#e9f1ff 0,rgba(233,241,255,0) 60%),
+      radial-gradient(900px 460px at 92% 0,#eef8f3 0,rgba(238,248,243,0) 55%),var(--bg);
+    background-attachment:fixed;-webkit-font-smoothing:antialiased}
+  button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
+  input,select{font:inherit;color:inherit;background:#fff;border:1px solid var(--line);border-radius:10px;
+    padding:8px 10px;outline:none;width:100%;height:36px}
+  input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:10px;
+    border:1px solid var(--line);background:#fff;transition:transform .16s,border-color .16s,box-shadow .16s;white-space:nowrap}
+  .btn:hover{border-color:#cfd9e6;transform:translateY(-1px)}
+  .btn:active{transform:translateY(0)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 4px 12px rgba(63,140,255,.28)}
+  .btn.primary:hover{background:#327bf0}
+  .btn.sm{height:30px;padding:0 11px;font-size:12.5px;border-radius:9px}
+  .btn:focus-visible,.tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .card{background:var(--card);border:1px solid rgba(230,235,242,.9);border-radius:var(--radius);box-shadow:var(--shadow)}
+  .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#3f8cff,#7fb6ff);color:#fff;
+    display:grid;place-items:center;font-weight:700;box-shadow:var(--shadow)}
+  .hint{color:var(--muted);font-size:12px}
+  .err{color:var(--danger);font-size:12.5px;min-height:18px}
+
+  /* ---------- 登录 ---------- */
+  #login{min-height:100vh;display:grid;place-items:center;padding:20px}
+  #login .card{width:min(390px,94vw);padding:26px}
+  #login h1{font-size:18px;margin:12px 0 2px}
+  #login .fld{display:grid;gap:6px;margin-top:14px;font-size:12.5px;color:var(--soft)}
+
+  /* ---------- 主体 ---------- */
+  #app{display:none;padding:16px 20px 28px;max-width:1680px;margin:0 auto}
+  .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .top .who{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--soft)}
+  .top h1{font-size:17px;margin:0}
+  .sub{font-size:12px;color:var(--muted);margin-top:1px}
+
+  .stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:12px;margin-bottom:14px}
+  .stat .box{background:#fff;border:1px solid rgba(230,235,242,.9);border-radius:12px;padding:12px 14px;
+    box-shadow:var(--shadow);position:relative;overflow:hidden;transition:transform .18s,box-shadow .18s}
+  .stat .box::after{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);opacity:.85}
+  .stat .box:hover{transform:translateY(-2px);box-shadow:0 1px 2px rgba(20,35,60,.06),0 14px 32px rgba(20,35,60,.1)}
+  .stat .k{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:5px}
+  .stat .v{font-size:22px;font-weight:600;margin-top:2px;letter-spacing:-.4px}
+  .stat .d{font-size:11.5px;color:var(--muted);margin-top:1px}
+  .stat .box.ok::after{background:var(--ok)} .stat .box.ok .v{color:var(--ok)}
+  .stat .box.warn::after{background:var(--warn)} .stat .box.warn .v{color:var(--warn)}
+  .stat .box.bad::after{background:var(--danger)} .stat .box.bad .v{color:var(--danger)}
+  .stat .box.mute::after{background:#b9c4d2}
+
+  .panels{display:grid;grid-template-columns:1.35fr 1fr;gap:12px;margin-bottom:14px}
+  @media (max-width:1100px){.panels{grid-template-columns:1fr}}
+  .panels .card{padding:14px 16px}
+  .panels h3{margin:0 0 10px;font-size:13px;color:var(--soft);font-weight:600;display:flex;gap:8px;align-items:baseline}
+  .bars{display:grid;gap:8px}
+  .bar{display:grid;grid-template-columns:96px 1fr 46px;gap:9px;align-items:center;font-size:12.5px}
+  .bar .nm{color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bar .track{display:block;height:7px;border-radius:6px;background:#eef2f8;overflow:hidden}
+  .bar .fill{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,#5aa0ff,#8cc0ff);
+    transition:width .3s cubic-bezier(.2,.8,.3,1)}
+  .bar .num{text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
+  .trend{display:flex;align-items:flex-end;gap:12px;height:104px;padding-top:6px}
+  .trend .col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;height:100%}
+  .trend .pair{display:flex;align-items:flex-end;gap:3px;height:100%}
+  .trend .b{width:11px;border-radius:4px 4px 0 0;min-height:2px;transition:height .3s}
+  .trend .b.h{background:#5aa0ff} .trend .b.l{background:#f0b03e}
+  .trend .lb{font-size:11px;color:var(--muted)}
+  .legend{display:flex;gap:14px;font-size:11.5px;color:var(--muted);margin-left:auto}
+  .legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:4px}
+  .legend .h i{background:#5aa0ff}.legend .l i{background:#f0b03e}
+
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .toolbar select,.toolbar input{height:34px}
+  .toolbar .w-month{width:132px}.toolbar .w-dept{width:150px}.toolbar .w-group{width:132px}.toolbar .w-kw{width:190px}
+  .tabs{display:flex;gap:4px;padding:10px 14px 0;flex-wrap:wrap}
+  .tab{height:32px;padding:0 13px;border-radius:9px 9px 0 0;color:var(--soft);font-size:13px;border:1px solid transparent;border-bottom:0}
+  .tab:hover{background:#f6f9ff}
+  .tab.on{background:#fff;border-color:var(--line);color:var(--accent);font-weight:600;box-shadow:0 -2px 0 var(--accent) inset}
+  .tab .n{font-size:11.5px;color:var(--muted);margin-left:4px}
+
+  .tablewrap{overflow:auto;max-height:calc(100vh - 470px);min-height:260px;border-top:1px solid var(--line)}
+  table{width:100%;border-collapse:collapse;font-size:13px;min-width:1040px}
+  th,td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{color:var(--muted);font-weight:500;font-size:12.5px;position:sticky;top:0;background:#fff;z-index:2;
+    box-shadow:inset 0 -1px 0 var(--line)}
+  tbody tr:hover{background:#fafcff}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .tag{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;line-height:20px;white-space:nowrap}
+  .tag.ontime{background:var(--ok-soft);color:var(--ok)}
+  .tag.trial{background:var(--accent-soft);color:#2f74d8}
+  .tag.part{background:var(--warn-soft);color:var(--warn)}
+  .tag.left{background:#eef1f6;color:var(--soft)}
+  .tag.grp{background:#f4f6fa;color:var(--soft)}
+  .tag.new{background:#e9f8ef;color:#0b7a52}
+  .mono{font-variant-numeric:tabular-nums}
+  .empty{padding:40px;text-align:center;color:var(--muted)}
+  .foot{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line);font-size:12.5px;color:var(--soft);flex-wrap:wrap}
+  .foot .sp{margin-left:auto;display:flex;gap:8px}
+  .toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);background:#1b2534;color:#fff;padding:9px 16px;
+    border-radius:10px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:99}
+  .toast.on{opacity:1;bottom:38px}
+  .spin{display:inline-block;width:13px;height:13px;border:2px solid rgba(63,140,255,.3);border-top-color:var(--accent);
+    border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<!-- 登录 -->
+<section id="login">
+  <div class="card">
+    <div class="logo">人</div>
+    <h1>人员信息</h1>
+    <div class="hint">用加班单同一套账号登录（管理员 / 主管看全部，文员看本部门）</div>
+    <label class="fld">账号<input id="lgUser" autocomplete="username" placeholder="例如 admin"></label>
+    <label class="fld">密码<input id="lgPwd" type="password" autocomplete="current-password" placeholder="密码"></label>
+    <div class="err" id="lgErr"></div>
+    <button class="btn primary" id="lgBtn" style="width:100%;margin-top:6px">登录</button>
+  </div>
+</section>
+
+<!-- 主体 -->
+<section id="app">
+  <div class="top">
+    <div class="logo">人</div>
+    <div>
+      <h1>人员信息</h1>
+      <div class="sub" id="subline">在职 / 本月入职 / 本月离职 明细 · 读 HR 员工表，只读不改</div>
+    </div>
+    <div class="who">
+      <span id="whoText"></span>
+      <button class="btn sm" id="btnOut">退出</button>
+    </div>
+  </div>
+
+  <div class="stat" id="stats"></div>
+
+  <div class="panels">
+    <div class="card">
+      <h3>在职人数 · 按辅助分组 <span class="hint" id="grpSum"></span></h3>
+      <div class="bars" id="grpBars"></div>
+    </div>
+    <div class="card">
+      <h3>近 6 个月入职 / 离职
+        <span class="legend"><span class="h"><i></i>入职</span><span class="l"><i></i>离职</span></span>
+      </h3>
+      <div class="trend" id="trend"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="toolbar">
+      <select class="w-dept" id="fDept"><option value="">全部部门</option></select>
+      <select class="w-group" id="fGroup"><option value="">全部分组</option></select>
+      <input class="w-kw" id="fKw" placeholder="工号 / 姓名 / 手机 / 卡号">
+      <input class="w-month" id="fMonth" placeholder="202612">
+      <button class="btn primary" id="btnQuery">查询</button>
+      <button class="btn" id="btnCsv">导出 CSV</button>
+      <span class="hint" id="rangeHint"></span>
+    </div>
+    <div class="tabs" id="tabs">
+      <button class="tab on" data-tab="active">在职<span class="n" id="nActive"></span></button>
+      <button class="tab" data-tab="hire">本月入职<span class="n" id="nHire"></span></button>
+      <button class="tab" data-tab="leave">本月离职<span class="n" id="nLeave"></span></button>
+      <button class="tab" data-tab="left">已离职</button>
+      <button class="tab" data-tab="all">全部</button>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th>工号</th><th>姓名</th><th>性别</th><th>部门</th><th>辅助分组</th><th>状态</th>
+          <th>入职日期</th><th>离职日期</th><th>工龄</th><th>手机</th><th>卡号</th><th>职务</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="empty" id="empty" style="display:none">没有符合条件的人</div>
+    </div>
+    <div class="foot">
+      <span id="pageInfo">—</span>
+      <span class="sp">
+        <button class="btn sm" id="btnPrev">上一页</button>
+        <button class="btn sm" id="btnNext">下一页</button>
+      </span>
+    </div>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let me = null, tab = 'active', page = 1, size = 50, total = 0, month = '';
+
+function toast(t){ const el=$('toast'); el.textContent=t; el.classList.add('on'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('on'),1800); }
+function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function api(url, opt){
+  const r = await fetch(url, Object.assign({credentials:'same-origin'}, opt||{}));
+  let j = null; try { j = await r.json(); } catch {}
+  if (!r.ok && (!j || !j.error)) throw new Error('HTTP ' + r.status);
+  return j || {};
+}
+async function post(url, body){
+  return api(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body||{})});
+}
+
+/* ---------- 登录 ---------- */
+async function boot(){
+  try{
+    const r = await api('/emp/api/me');
+    if (r.error) return;
+    enter(r);
+  }catch{}
+}
+$('lgBtn').onclick = doLogin;
+$('lgPwd').onkeydown = e => { if (e.key === 'Enter') doLogin(); };
+$('lgUser').onkeydown = e => { if (e.key === 'Enter') $('lgPwd').focus(); };
+async function doLogin(){
+  const login = $('lgUser').value.trim(), pwd = $('lgPwd').value;
+  if(!login || !pwd){ $('lgErr').textContent='账号和密码都要填'; return; }
+  $('lgBtn').disabled = true; $('lgBtn').innerHTML = '<span class="spin"></span> 登录中';
+  try{
+    const r = await post('/emp/api/login', {login, pwd});
+    if (r.error){ $('lgErr').textContent = r.error; return; }
+    enter(r);
+  }catch(e){ $('lgErr').textContent = '登录失败：' + e.message; }
+  finally{ $('lgBtn').disabled=false; $('lgBtn').textContent='登录'; }
+}
+function enter(u){
+  me = u;
+  $('login').style.display='none'; $('app').style.display='block';
+  $('whoText').textContent = `${u.displayName||u.login} · ${u.roleText}${u.deptName? ' · '+u.deptName : ''}`;
+  $('fMonth').value = new Date().toISOString().slice(0,7).replace('-','');
+  month = $('fMonth').value;
+  loadMeta().then(()=>{ reload(); });
+}
+$('btnOut').onclick = async ()=>{ try{ await post('/emp/api/logout',{}); }catch{} location.reload(); };
+
+/* ---------- 元数据 ---------- */
+async function loadMeta(){
+  const r = await api('/emp/api/meta');
+  if (r.error) return;
+  const d = $('fDept');
+  d.innerHTML = '<option value="">全部部门</option>' + (r.depts||[]).map(x=>
+    `<option value="${esc(x.id)}">${esc(x.name)}（${x.active}）</option>`).join('');
+  if (!me.canReview && me.deptId){ d.value = me.deptId; d.disabled = true; }
+  const g = $('fGroup');
+  g.innerHTML = '<option value="">全部分组</option>' + (r.groups||[]).map(x=>
+    `<option value="${esc(x.id)}">${esc(x.name)}（${x.count}）</option>`).join('');
+}
+
+/* ---------- 统计 ---------- */
+async function loadStats(){
+  const q = new URLSearchParams({month, dept:$('fDept').value||''});
+  const r = await api('/emp/api/stats?' + q);
+  if (r.error){ toast(r.error); return; }
+
+  const pct = (a,b)=> b? Math.round((a-b)/b*1000)/10 : 0;
+  const delta = (a,b)=>{ if(!b) return a? '上月 0':'与上月持平'; const d=a-b; const p=pct(a,b);
+    return d===0? '与上月持平' : `${d>0?'+':''}${d}（${p>0?'+':''}${p}%）`; };
+  const cards = [
+    {k:'在职人数', v:r.active, d:`全表 ${r.total} 人 · 累计离职 ${r.leftTotal}`, cls:'ok'},
+    {k:'本月入职', v:r.hireMonth, d:delta(r.hireMonth, r.hirePrev)+' · 上月 '+r.hirePrev, cls:''},
+    {k:'本月离职', v:r.leaveMonth, d:delta(r.leaveMonth, r.leavePrev)+' · 上月 '+r.leavePrev, cls:'warn'},
+    {k:'本月净增', v:(r.net>0?'+':'')+r.net, d:'入职 − 离职', cls: r.net>0?'ok':(r.net<0?'bad':'mute')},
+    {k:'试用期', v:r.probation, d:'state = A', cls:'mute'},
+    {k:'合同期', v:r.contract, d:'state = B', cls:'mute'},
+    {k:'兼职', v:r.partTime, d:'state = D', cls:'mute'}
+  ];
+  $('stats').innerHTML = cards.map(c=>
+    `<div class="box ${c.cls}"><div class="k">${c.k}</div><div class="v">${c.v}</div><div class="d">${esc(c.d)}</div></div>`).join('');
+
+  // 分组条
+  const groups = r.byGroup || [];
+  const max = Math.max(1, ...groups.map(x=>x.count));
+  $('grpBars').innerHTML = groups.length ? groups.map((x,i)=>
+    `<div class="bar"><span class="nm" title="${esc(x.name)}">${esc(x.name)}</span>
+      <span class="track"><span class="fill" style="width:${Math.round(x.count/max*100)}%;opacity:${1-i*0.06}"></span></span>
+      <span class="num">${x.count}</span></div>`).join('')
+    : '<div class="hint">没有分组数据</div>';
+  $('grpSum').textContent = `合计 ${groups.reduce((a,b)=>a+b.count,0)} 人`;
+
+  // 趋势
+  const trend = r.trend || [];
+  const tmax = Math.max(1, ...trend.map(x=>Math.max(x.hire,x.leave)));
+  $('trend').innerHTML = trend.map(x=>{
+    const h = Math.round(x.hire/tmax*72), l = Math.round(x.leave/tmax*72);
+    return `<div class="col" title="${x.month} 入职 ${x.hire} / 离职 ${x.leave}">
+      <div class="pair"><span class="b h" style="height:${h}px"></span><span class="b l" style="height:${l}px"></span></div>
+      <span class="lb">${x.month.slice(2,4)}/${x.month.slice(4)}</span></div>`;
+  }).join('');
+
+  $('nActive').textContent = ' ' + r.active;
+  $('nHire').textContent = ' ' + r.hireMonth;
+  $('nLeave').textContent = ' ' + r.leaveMonth;
+  $('subline').textContent = `${month.slice(0,4)} 年 ${Number(month.slice(4))} 月 · 在职 ${r.active} 人，本月入职 ${r.hireMonth}、离职 ${r.leaveMonth} · 读 HR 员工表，只读不改`;
+  $('rangeHint').textContent = (tab==='hire'||tab==='leave') ? `按 ${month.slice(0,4)}-${month.slice(4)} 当月` : '';
+}
+
+/* ---------- 明细 ---------- */
+function tagOf(e){
+  if (e.state === 'F') return `<span class="tag left">已离职</span>`;
+  if (e.state === 'A') return `<span class="tag trial">试用期</span>`;
+  if (e.state === 'D') return `<span class="tag part">兼职</span>`;
+  if (e.state === 'B') return `<span class="tag ontime">合同期</span>`;
+  return `<span class="tag left">未填</span>`;
+}
+async function loadRows(){
+  const q = new URLSearchParams({tab, page, size, month,
+    dept:$('fDept').value||'', group:$('fGroup').value||'', kw:$('fKw').value.trim()});
+  $('rows').innerHTML = `<tr><td colspan="12" style="padding:26px;text-align:center;color:#8a97a8"><span class="spin"></span> 读取中…</td></tr>`;
+  const r = await api('/emp/api/rows?' + q);
+  if (r.error){ $('rows').innerHTML=''; $('empty').style.display='block'; $('empty').textContent=r.error; return; }
+  total = r.total || 0; page = r.page || 1;
+  const rows = r.rows || [];
+  $('empty').style.display = rows.length ? 'none' : 'block';
+  $('empty').textContent = '没有符合条件的人';
+  $('rows').innerHTML = rows.map(e=>{
+    const isNew = (e.hireText||'').replace(/-/g,'').slice(0,6) === month;
+    return `<tr>
+      <td class="mono">${esc(e.empId)}${isNew?' <span class="tag new">新</span>':''}</td>
+      <td><b>${esc(e.name)}</b></td>
+      <td>${esc(e.sexText)}</td>
+      <td>${esc(e.deptName)}</td>
+      <td>${e.groupName? `<span class="tag grp">${esc(e.groupName)}</span>`:'<span class="hint">—</span>'}</td>
+      <td>${tagOf(e)}</td>
+      <td class="mono">${esc(e.hireText)||'<span class="hint">—</span>'}</td>
+      <td class="mono">${esc(e.leaveText)||'<span class="hint">—</span>'}</td>
+      <td class="mono">${esc(e.yearsText)}</td>
+      <td class="mono">${esc(e.mobile)||'<span class="hint">—</span>'}</td>
+      <td class="mono">${esc(e.card)}</td>
+      <td>${esc(e.post)}</td>
+    </tr>`;
+  }).join('');
+  const pages = Math.max(1, Math.ceil(total/size));
+  $('pageInfo').textContent = `共 ${total} 人 · 第 ${page} / ${pages} 页 · 每页 ${size}`;
+  $('btnPrev').disabled = page<=1; $('btnNext').disabled = page>=pages;
+}
+
+async function reload(){ page = 1; await loadStats(); await loadRows(); }
+
+$('btnQuery').onclick = ()=>{ month = ($('fMonth').value||'').replace(/[^0-9]/g,'').slice(0,6) || new Date().toISOString().slice(0,7).replace('-',''); $('fMonth').value = month; reload(); };
+$('fMonth').onkeydown = e=>{ if(e.key==='Enter') $('btnQuery').click(); };
+$('fKw').onkeydown = e=>{ if(e.key==='Enter') reload(); };
+$('fDept').onchange = reload; $('fGroup').onchange = reload;
+$('btnPrev').onclick = ()=>{ if(page>1){ page--; loadRows(); } };
+$('btnNext').onclick = ()=>{ page++; loadRows(); };
+$('tabs').onclick = e=>{
+  const b = e.target.closest('.tab'); if(!b) return;
+  [...$('tabs').children].forEach(x=>x.classList.toggle('on', x===b));
+  tab = b.dataset.tab; reload();
+};
+$('btnCsv').onclick = ()=>{
+  const q = new URLSearchParams({tab, month, dept:$('fDept').value||'', group:$('fGroup').value||'', kw:$('fKw').value.trim()});
+  location.href = '/emp/api/rows.csv?' + q;
+};
+
+boot();
+</script>
+</body>
+</html>

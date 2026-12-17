@@ -481,6 +481,27 @@ public partial class WebServiceView : UserControl
         }
     }
 
+    /// <summary>人员信息网页（/emp）：跟加班单同一个端口、同一套账号。</summary>
+    private void OpenEmp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_host is null || _config is null) return;
+        if (!_host.Running)
+        {
+            MessageBox.Show("服务还没启动。点右上角「启动服务」后再打开。", "人员信息网页",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        try
+        {
+            var port = _config.Web.Port > 0 ? _config.Web.Port : 18083;
+            Process.Start(new ProcessStartInfo($"http://{WebHostService.LocalIp()}:{port}/emp") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("打不开浏览器：" + ex.Message, "人员信息网页", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private void OpenSettings_Click(object sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
 
     private static string ToolName(object tool)

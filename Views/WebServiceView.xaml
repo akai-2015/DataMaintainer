@@ -37,12 +37,13 @@
             <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="服务与网页" Style="{StaticResource H1}" />
                 <TextBlock x:Name="SubTitle" Style="{StaticResource Caption}" Margin="0,5,0,0"
-                           Text="一个端口两条路：/mcp 给豆包等智能体，/ot 给各部门文员填加班单" />
+                           Text="一个端口三条路：/mcp 给豆包等智能体，/ot 填加班单，/emp 看人员信息" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="ToggleButton" Content="停止服务" Click="Toggle_Click" MinWidth="96" />
                 <Button Content="打开加班单" Click="OpenOt_Click" MinWidth="104" Margin="8,0,0,0"
                         Style="{StaticResource Primary}" />
+                <Button Content="打开人员信息" Click="OpenEmp_Click" MinWidth="112" Margin="8,0,0,0" />
             </StackPanel>
         </Grid>
 
