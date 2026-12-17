@@ -25,11 +25,12 @@
                                    FontFamily="Consolas" />
                     </Border>
                 </StackPanel>
-                <TextBlock Text="HR 的日账到底落了什么：按日期区间、部门、工号姓名查，谁写的（本工具 / HR）一眼分清"
+                <TextBlock Text="HR 的日账到底落了什么：一天最多 3 段 6 次卡，只认落在班次窗口里的卡；无效卡在「卡 有效/全部」里能看出来"
                            Style="{StaticResource Caption}" Margin="0,6,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button Content="刷新" Click="Refresh_Click" MinWidth="72" Height="32" />
+                <Button Content="班次管理" Click="Shifts_Click" MinWidth="96" Height="32" />
+                <Button Content="刷新" Click="Refresh_Click" MinWidth="72" Height="32" Margin="8,0,0,0" />
                 <Button Content="导出 CSV" Click="Export_Click" MinWidth="92" Height="32" Style="{StaticResource Ghost}" />
             </StackPanel>
         </Grid>
@@ -144,11 +145,15 @@
                         <DataGridTextColumn Header="日期" Binding="{Binding Day}" Width="96" />
                         <DataGridTextColumn Header="工号" Binding="{Binding EmpId}" Width="88" />
                         <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="96" />
-                        <DataGridTextColumn Header="部门" Binding="{Binding Dept}" Width="110" />
-                        <DataGridTextColumn Header="上班 1" Binding="{Binding On1}" Width="76" />
-                        <DataGridTextColumn Header="下班 1" Binding="{Binding Off1}" Width="76" />
-                        <DataGridTextColumn Header="上班 2" Binding="{Binding On2}" Width="76" />
-                        <DataGridTextColumn Header="下班 2" Binding="{Binding Off2}" Width="76" />
+                        <DataGridTextColumn Header="部门" Binding="{Binding Dept}" Width="104" />
+                        <DataGridTextColumn Header="班次" Binding="{Binding Cls}" Width="88" />
+                        <DataGridTextColumn Header="上班 1" Binding="{Binding On1}" Width="68" />
+                        <DataGridTextColumn Header="下班 1" Binding="{Binding Off1}" Width="68" />
+                        <DataGridTextColumn Header="上班 2" Binding="{Binding On2}" Width="68" />
+                        <DataGridTextColumn Header="下班 2" Binding="{Binding Off2}" Width="68" />
+                        <DataGridTextColumn Header="上班 3" Binding="{Binding On3}" Width="68" />
+                        <DataGridTextColumn Header="下班 3" Binding="{Binding Off3}" Width="68" />
+                        <DataGridTextColumn Header="卡 有效/全部" Binding="{Binding CardsText}" Width="92" />
                         <DataGridTextColumn Header="出勤(h)" Binding="{Binding TotalText}" Width="72" />
                         <DataGridTextColumn Header="迟到" Binding="{Binding LateText}" Width="58" />
                         <DataGridTextColumn Header="早退" Binding="{Binding EarlyText}" Width="58" />

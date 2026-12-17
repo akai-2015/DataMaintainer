@@ -1,0 +1,178 @@
+<Window x:Class="DataMaintainer.Views.ShiftWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="班次管理 · 什么时间打哪张卡才算数" Width="1220" Height="800"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource Bg}"
+        FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <!-- 小节标题：不要用全局 RowLabel（那是有固定 92 宽、会居中） -->
+        <Style x:Key="Section" TargetType="TextBlock" BasedOn="{StaticResource FieldLabel}">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Margin" Value="0,18,0,8" />
+        </Style>
+    </Window.Resources>
+    <Grid Margin="20,16,20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题 -->
+        <Grid Grid.Row="0" Margin="2,0,2,14">
+            <StackPanel>
+                <TextBlock Text="班次管理" Style="{StaticResource H1}" />
+                <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,0"
+                           Text="班次决定一天分几段（最多 3 段 = 6 次卡）、每段几点上班下班，以及「提前/延后多少分钟内」的卡才算这一段。落在所有窗口外的卡记为无效卡，不参与工时。" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Content="重读" Click="Reload_Click" MinWidth="72" Height="32" />
+                <Button Content="关闭" Click="Close_Click" MinWidth="80" Height="32"
+                        Style="{StaticResource Ghost}" Margin="8,0,0,0" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="430" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左：班次列表 -->
+            <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,12,0">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="4,0,4,8">
+                        <TextBlock Text="HR 的班次表（timer_class_def）" Style="{StaticResource Section}" Margin="0,0,4,8" />
+                        <TextBlock x:Name="ListCount" Style="{StaticResource Caption}" HorizontalAlignment="Right"
+                                   Text="—" />
+                    </Grid>
+                    <DataGrid x:Name="ShiftGrid" IsReadOnly="True" SelectionMode="Single"
+                              SelectionChanged="ShiftGrid_SelectionChanged"
+                              AutoGenerateColumns="False" HeadersVisibility="Column">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="编号" Binding="{Binding ClassId}" Width="64" />
+                            <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="120" />
+                            <DataGridTextColumn Header="时段" Binding="{Binding Brief}" Width="*" />
+                            <DataGridTextColumn Header="状态" Binding="{Binding StateText}" Width="56" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+
+            <!-- 右：编辑区 -->
+            <Border Grid.Column="1" Style="{StaticResource Card}" Padding="16,14">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <!-- 基本信息 -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="编号" Style="{StaticResource FieldLabel}" VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+                            <TextBox x:Name="IdBox" Grid.Column="1" Width="88" Height="30"
+                                     VerticalContentAlignment="Center" />
+                            <TextBlock Text="名称" Style="{StaticResource FieldLabel}" Grid.Column="2"
+                                       VerticalAlignment="Center" Margin="16,0,8,0" />
+                            <TextBox x:Name="NameBox" Grid.Column="3" Width="230" Height="30"
+                                     VerticalContentAlignment="Center" />
+                            <CheckBox x:Name="StopBox" Grid.Column="4" Content="停用这个班次"
+                                      VerticalAlignment="Center" Margin="18,0,0,0" />
+                        </Grid>
+                        <TextBlock x:Name="EditHint" Style="{StaticResource Caption}" Margin="0,8,0,0"
+                                   Text="左边选一个班次开始编辑；改完点「保存」写回 HR 的班次表，旧客户端里同样生效。" />
+
+                        <!-- 时段 -->
+                        <TextBlock Text="时段与打卡窗口" Style="{StaticResource Section}" />
+                        <Border Background="{StaticResource Divider}" CornerRadius="6" Padding="12,10">
+                            <StackPanel x:Name="SegHost" />
+                        </Border>
+                        <TextBlock Style="{StaticResource Hint}" Margin="2,8,0,0"
+                                   Text="上班窗口 = 上班时刻往前/往后多少分钟；下班窗口同理。例：12:00 下班、下班窗口 60/60，则 11:00~13:00 的卡都可能算这段时间的下班卡（取最晚一张）。" />
+
+                        <!-- 备注 -->
+                        <TextBlock Text="备注" Style="{StaticResource Section}" />
+                        <TextBox x:Name="NoteBox" Height="30" VerticalContentAlignment="Center" />
+
+                        <!-- 试算 -->
+                        <TextBlock Text="试算：这组打卡会被判成什么" Style="{StaticResource Section}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="PunchBox" Height="32" VerticalContentAlignment="Center"
+                                     Text="0755 1200 1202 1332 1735 1805"
+                                     ToolTip="用空格或逗号分隔，写 0755 或 07:55 都行" />
+                            <Button x:Name="TryButton" Grid.Column="1" Content="试算" Click="Try_Click"
+                                    Style="{StaticResource Primary}" MinWidth="76" Height="32" Margin="8,0,0,0" />
+                        </Grid>
+                        <Border Background="{StaticResource AccentSoft}" CornerRadius="6" Padding="12,10"
+                                Margin="0,8,0,0">
+                            <TextBlock x:Name="TryText" Foreground="{StaticResource TextSoft}" FontSize="12"
+                                       TextWrapping="Wrap" LineHeight="19"
+                                       Text="填一组打卡点「试算」，看哪些卡落在窗口内、哪些被判无效。" />
+                        </Border>
+
+                        <!-- 套排班 -->
+                        <TextBlock Text="套用排班（谁哪天用这个班次）" Style="{StaticResource Section}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="日期" Style="{StaticResource FieldLabel}" VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+                            <DatePicker x:Name="FromPicker" Grid.Column="1" Width="150" />
+                            <TextBlock Text="→" Grid.Column="2" Margin="6,0" VerticalAlignment="Center"
+                                       Style="{StaticResource Caption}" />
+                            <DatePicker x:Name="ToPicker" Grid.Column="3" Width="150" />
+                            <TextBlock Text="部门" Grid.Column="4" Style="{StaticResource FieldLabel}"
+                                       VerticalAlignment="Center" Margin="16,0,8,0" />
+                            <ComboBox x:Name="DeptCombo" Grid.Column="5" Width="210" Height="30"
+                                      DisplayMemberPath="Text" SelectedValuePath="Id" />
+                            <Button x:Name="AssignButton" Grid.Column="6" Content="套用到该部门" Click="Assign_Click"
+                                    Style="{StaticResource Ghost}" Height="30" MinWidth="112" Margin="10,0,0,0"
+                                    HorizontalAlignment="Left" />
+                        </Grid>
+                        <TextBlock x:Name="AssignText" Style="{StaticResource Caption}" Margin="2,8,0,0"
+                                   Text="把区间内该部门在职员工的排班改成当前班次（写 timer_class_emp，会先清掉这段区间的旧排班）。" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- 底部操作 -->
+        <Border Grid.Row="2" Margin="0,12,0,0" Style="{StaticResource CardTight}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Ellipse Width="7" Height="7" Fill="{StaticResource Success}" VerticalAlignment="Center"
+                         Margin="2,0,8,0" />
+                <TextBlock x:Name="StatusText" Grid.Column="1" Text="就绪" VerticalAlignment="Center"
+                           FontSize="12" Foreground="{StaticResource TextSoft}" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button Content="新建" Click="New_Click" MinWidth="76" Height="32" Style="{StaticResource Ghost}" />
+                    <Button Content="保存" Click="Save_Click" MinWidth="80" Height="32"
+                            Style="{StaticResource Primary}" Margin="8,0,0,0" />
+                    <Button x:Name="StopButton" Content="停用" Click="Stop_Click" MinWidth="76" Height="32"
+                            Style="{StaticResource Ghost}" Margin="8,0,0,0" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

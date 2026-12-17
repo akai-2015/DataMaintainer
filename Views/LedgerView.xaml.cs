@@ -104,6 +104,29 @@ public partial class LedgerView : UserControl
         _ = QueryAsync();
     }
 
+    /// <summary>班次管理：一天分几段、每段几点、窗口多少分钟；改完回来重查一次（判定口径变了）。</summary>
+    private async void Shifts_Click(object sender, RoutedEventArgs e)
+    {
+        if (_config is null) return;
+        try
+        {
+            var win = new ShiftWindow(_config, _log)
+            {
+                Owner = Window.GetWindow(this)
+            };
+            win.ShowDialog();
+            if (win.Changed)
+            {
+                PushStatus("班次有改动：日账里已有结果不会自动变，需要重新跑一次「考勤 → 处理日账」");
+                await QueryAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            PushStatus("打开班次管理失败：" + ex.Message);
+        }
+    }
+
     private async void QuickToday_Click(object sender, RoutedEventArgs e)
     {
         var t = DateTime.Today;
@@ -161,6 +184,10 @@ public partial class LedgerView : UserControl
         public string Off1 { get; init; } = "";
         public string On2 { get; init; } = "";
         public string Off2 { get; init; } = "";
+        public string On3 { get; init; } = "";
+        public string Off3 { get; init; } = "";
+        public string Cls { get; init; } = "";
+        public string CardsText { get; init; } = "";
         public string TotalText { get; init; } = "";
         public string LateText { get; init; } = "";
         public string EarlyText { get; init; } = "";
@@ -191,7 +218,7 @@ public partial class LedgerView : UserControl
 
             var todayKey = DateTime.Today.ToString("yyyy-MM-dd");
             bool InShift(HrProcessService.LedgerRow r) =>
-                r.Day == todayKey && r.On1 != "—" && r.Off1 == "—" && r.Off2 == "—"
+                r.Day == todayKey && r.On1 != "—" && r.Off1 == "—" && r.Off2 == "—" && r.Off3 == "—"
                 && r.Absent == 0 && r.Result != "C";
 
             _all = rows.Select(r => new LedgerVm
@@ -204,6 +231,10 @@ public partial class LedgerView : UserControl
                 Off1 = InShift(r) ? "…" : r.Off1,
                 On2 = r.On2,
                 Off2 = r.Off2,
+                On3 = r.On3,
+                Off3 = r.Off3,
+                Cls = r.Cls == "" ? "—" : r.Cls,
+                CardsText = r.CardsText,
                 TotalText = InShift(r) ? "…" : r.Total > 0 ? (r.Total / 60d).ToString("0.00") : "—",
                 LateText = r.Late > 0 ? r.Late + "′" : "",
                 EarlyText = r.Early > 0 ? r.Early + "′" : "",
@@ -304,11 +335,12 @@ public partial class LedgerView : UserControl
         try
         {
             var sb = new StringBuilder();
-            sb.AppendLine("日期,工号,姓名,部门,上班1,下班1,上班2,下班2,出勤(h),迟到,早退,缺勤,状态,谁写的");
+            sb.AppendLine("日期,工号,姓名,部门,班次,上班1,下班1,上班2,下班2,上班3,下班3,卡(有效/全部),出勤(h),迟到,早退,缺勤,状态,谁写的");
             foreach (var r in _rows)
                 sb.AppendLine(string.Join(",", new[]
                 {
-                    r.Day, r.EmpId, r.Name, r.Dept, r.On1, r.Off1, r.On2, r.Off2,
+                    r.Day, r.EmpId, r.Name, r.Dept, r.Cls, r.On1, r.Off1, r.On2, r.Off2, r.On3, r.Off3,
+                    r.CardsText,
                     r.TotalText, r.LateText, r.EarlyText, r.AbsentText, r.ResultText, r.ByText
                 }.Select(Csv)));
 

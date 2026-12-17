@@ -28,6 +28,15 @@ public static class HrProcessService
         public string Off1 { get; init; } = "";
         public string On2 { get; init; } = "";
         public string Off2 { get; init; } = "";
+        public string On3 { get; init; } = "";
+        public string Off3 { get; init; } = "";
+        /// <summary>当天这张人打卡几次 / 其中几张落进班次窗口（有效卡）。</summary>
+        public int Punches { get; init; }
+        public int Valid { get; init; }
+        /// <summary>没落进任何班次窗口的卡，如 12:02 12:05（不参与工时）。</summary>
+        public string UnusedText { get; init; } = "";
+        public string CardsText => Punches == 0 ? "—" : $"{Valid}/{Punches}";
+        public string Unused => UnusedText == "" ? "—" : UnusedText;
         public int Total { get; init; }
         public int Late { get; init; }
         public int Early { get; init; }
@@ -48,7 +57,7 @@ public static class HrProcessService
         {
             get
             {
-                var off = Off2 != "" ? Off2 : Off1;
+                var off = Off3 != "" ? Off3 : Off2 != "" ? Off2 : Off1;
                 return $"{Hhmm(On1)}-{(off == "" ? "—" : Hhmm(off))}";
             }
         }
@@ -105,8 +114,19 @@ public static class HrProcessService
 
     /// <summary>日账（timer_list）里某天已经落了什么：给「日账」页看，确认 HR/本工具到底写进去没有。</summary>
     public sealed record LedgerRow(
-        string EmpId, string Name, string Dept, string Day, string On1, string Off1,
-        string On2, string Off2, int Total, int Late, int Early, int Absent, string Result, string By);
+        string EmpId, string Name, string Dept, string Day,
+        string On1, string Off1, string On2, string Off2, string On3, string Off3,
+        int Total, int Late, int Early, int Absent, string Result, string By, int Punches, string Cls)
+    {
+        /// <summary>落进班次窗口的卡张数（上班/下班有值就算）。</summary>
+        public int ValidCards =>
+            Has(On1) + Has(Off1) + Has(On2) + Has(Off2) + Has(On3) + Has(Off3);
+
+        private static int Has(string s) => s == "" || s == "—" ? 0 : 1;
+
+        /// <summary>「6/8」= 8 次卡里有 6 次落在班次窗口内，其余 2 次是无效卡。</summary>
+        public string CardsText => Punches == 0 ? "—" : $"{ValidCards}/{Punches}";
+    }
 
     public static async Task<List<LedgerRow>> LedgerRowsAsync(AppConfig config, string day, CancellationToken ct)
     {
@@ -119,12 +139,18 @@ public static class HrProcessService
         const string sql = """
             select l.emp_id, isnull(e.name,''), isnull(d.dept_name, isnull(l.dept_id,'')),
                    isnull(l.on_time_1,''), isnull(l.off_time_1,''), isnull(l.on_time_2,''), isnull(l.off_time_2,''),
+                   isnull(l.on_time_3,''), isnull(l.off_time_3,''),
                    isnull(l.total_minute,0), isnull(l.on_late_minute,0), isnull(l.off_early_minute,0),
-                   isnull(l.absent_minute,0), isnull(l.process_result,''), isnull(l.create_user_id,'')
+                   isnull(l.absent_minute,0), isnull(l.process_result,''), isnull(l.create_user_id,''),
+                   isnull(p.c,0), isnull(cd.name,'')
               from timer_list l
               left join emp e on e.emp_id = l.emp_id
               left join (select dept_id, max(dept_name) dept_name from emp_dept group by dept_id) d
                      on d.dept_id = l.dept_id
+              left join (select card_no, mark_date, count(*) c from timer_original_rec
+                          where mark_date = @d group by card_no, mark_date) p
+                     on p.card_no = l.card_no and p.mark_date = l.class_date
+              left join timer_class_def cd on cd.class_id = l.class_id
              where l.class_date = @d
              order by d.dept_name, l.emp_id
             """;
@@ -142,12 +168,16 @@ public static class HrProcessService
                 Clock(r.IsDBNull(4) ? "" : r.GetString(4)),
                 Clock(r.IsDBNull(5) ? "" : r.GetString(5)),
                 Clock(r.IsDBNull(6) ? "" : r.GetString(6)),
-                r.IsDBNull(7) ? 0 : Convert.ToInt32(r.GetValue(7)),
-                r.IsDBNull(8) ? 0 : Convert.ToInt32(r.GetValue(8)),
+                Clock(r.IsDBNull(7) ? "" : r.GetString(7)),
+                Clock(r.IsDBNull(8) ? "" : r.GetString(8)),
                 r.IsDBNull(9) ? 0 : Convert.ToInt32(r.GetValue(9)),
                 r.IsDBNull(10) ? 0 : Convert.ToInt32(r.GetValue(10)),
-                r.IsDBNull(11) ? "" : r.GetString(11).Trim(),
-                r.IsDBNull(12) ? "" : r.GetString(12).Trim()));
+                r.IsDBNull(11) ? 0 : Convert.ToInt32(r.GetValue(11)),
+                r.IsDBNull(12) ? 0 : Convert.ToInt32(r.GetValue(12)),
+                r.IsDBNull(13) ? "" : r.GetString(13).Trim(),
+                r.IsDBNull(14) ? "" : r.GetString(14).Trim(),
+                r.IsDBNull(15) ? 0 : Convert.ToInt32(r.GetValue(15)),
+                r.IsDBNull(16) ? "" : r.GetString(16).Trim()));
         }
         return list;
     }
@@ -168,13 +198,18 @@ public static class HrProcessService
         const string sql = """
             select top (@n) l.emp_id, isnull(e.name,''), isnull(d.dept_name, isnull(l.dept_id,'')),
                    isnull(l.on_time_1,''), isnull(l.off_time_1,''), isnull(l.on_time_2,''), isnull(l.off_time_2,''),
+                   isnull(l.on_time_3,''), isnull(l.off_time_3,''),
                    isnull(l.total_minute,0), isnull(l.on_late_minute,0), isnull(l.off_early_minute,0),
                    isnull(l.absent_minute,0), isnull(l.process_result,''), isnull(l.create_user_id,''),
-                   isnull(l.class_date,'')
+                   isnull(l.class_date,''), isnull(p.c,0), isnull(cd.name,'')
               from timer_list l
               left join emp e on e.emp_id = l.emp_id
               left join (select dept_id, max(dept_name) dept_name from emp_dept group by dept_id) d
                      on d.dept_id = l.dept_id
+              left join (select card_no, mark_date, count(*) c from timer_original_rec
+                          where mark_date >= @f and mark_date <= @t group by card_no, mark_date) p
+                     on p.card_no = l.card_no and p.mark_date = l.class_date
+              left join timer_class_def cd on cd.class_id = l.class_id
              where l.class_date >= @f and l.class_date <= @t
                and (@dept = '' or l.dept_id = @dept)
                and (@kw = '' or l.emp_id like @kw or e.name like @kw)
@@ -189,7 +224,7 @@ public static class HrProcessService
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
-            var day = r.IsDBNull(13) ? "" : r.GetString(13).Trim();
+            var day = r.IsDBNull(15) ? "" : r.GetString(15).Trim();
             list.Add(new LedgerRow(
                 r.IsDBNull(0) ? "" : r.GetString(0).Trim(),
                 r.IsDBNull(1) ? "" : r.GetString(1),
@@ -199,12 +234,16 @@ public static class HrProcessService
                 Clock(r.IsDBNull(4) ? "" : r.GetString(4)),
                 Clock(r.IsDBNull(5) ? "" : r.GetString(5)),
                 Clock(r.IsDBNull(6) ? "" : r.GetString(6)),
-                r.IsDBNull(7) ? 0 : Convert.ToInt32(r.GetValue(7)),
-                r.IsDBNull(8) ? 0 : Convert.ToInt32(r.GetValue(8)),
+                Clock(r.IsDBNull(7) ? "" : r.GetString(7)),
+                Clock(r.IsDBNull(8) ? "" : r.GetString(8)),
                 r.IsDBNull(9) ? 0 : Convert.ToInt32(r.GetValue(9)),
                 r.IsDBNull(10) ? 0 : Convert.ToInt32(r.GetValue(10)),
-                r.IsDBNull(11) ? "" : r.GetString(11).Trim(),
-                r.IsDBNull(12) ? "" : r.GetString(12).Trim()));
+                r.IsDBNull(11) ? 0 : Convert.ToInt32(r.GetValue(11)),
+                r.IsDBNull(12) ? 0 : Convert.ToInt32(r.GetValue(12)),
+                r.IsDBNull(13) ? "" : r.GetString(13).Trim(),
+                r.IsDBNull(14) ? "" : r.GetString(14).Trim(),
+                r.IsDBNull(16) ? 0 : Convert.ToInt32(r.GetValue(16)),
+                r.IsDBNull(17) ? "" : r.GetString(17).Trim()));
         }
         return list;
     }
@@ -233,7 +272,7 @@ public static class HrProcessService
             await using var conn = new SqlConnection(cs);
             await conn.OpenAsync(ct);
 
-            var classes = await LoadClassesAsync(conn, ct);
+            var classes = await LoadClassesAsync(conn, cs, ct);
             var assign = await LoadAssignAsync(conn, day, ct);
             var existing = await LoadExistingAsync(conn, day, ct);
             var punches = await LoadPunchesAsync(conn, day, ct);
@@ -245,10 +284,10 @@ public static class HrProcessService
                 var emp = emps.GetValueOrDefault(empId);
                 if (emp is null) continue;
 
-                var classId = assign.GetValueOrDefault(empId) ?? "1";
-                var def = classes.GetValueOrDefault(classId) ?? classes["1"];
+                // 有排班按排班；排的是「#」（自动匹配）或没排班，就拿当天打卡去挑最吻合的班次（ShiftService.AutoMatch）
+                var def = ShiftService.ResolveFor(assign.GetValueOrDefault(empId) ?? "", classes.Values, times);
 
-                var calc = Calc(def, times);
+                var calc = Calc(def, times, config.Attendance.GraceMinutes);
                 var has = existing.TryGetValue(empId, out var old);
 
                 rows.Add(new PlanRow
@@ -260,6 +299,8 @@ public static class HrProcessService
                     ClassId = def.ClassId,
                     GroupId = has && old!.GroupId != "" ? old.GroupId : emp.GroupId,
                     On1 = calc.On1, Off1 = calc.Off1, On2 = calc.On2, Off2 = calc.Off2,
+                    On3 = calc.On3, Off3 = calc.Off3,
+                    Punches = calc.Punches, Valid = calc.Valid, UnusedText = calc.Unused,
                     Total = calc.Total, Late = calc.Late, Early = calc.Early,
                     // 当天还没下班就不算缺勤（不然中午跑一遍，全厂都成缺勤）
                     Absent = finalize ? calc.Absent : 0,
@@ -280,9 +321,8 @@ public static class HrProcessService
                     if (string.IsNullOrWhiteSpace(emp.Card)) continue;
                     if (!recent.Contains(empId) && !assign.ContainsKey(empId)) continue;
 
-                    var classId = assign.GetValueOrDefault(empId) ?? "1";
-                    var def = classes.GetValueOrDefault(classId) ?? classes["1"];
-                    var calc = Calc(def, new List<int>());
+                    var def = ShiftService.ResolveFor(assign.GetValueOrDefault(empId) ?? "", classes.Values, new List<int>());
+                    var calc = Calc(def, new List<int>(), config.Attendance.GraceMinutes);
                     var has = existing.TryGetValue(empId, out var old);
                     rows.Add(new PlanRow
                     {
@@ -488,6 +528,7 @@ public static class HrProcessService
               update timer_list set
                  card_no=@card, class_id=@cls, dept_id=@dept, group_id=@grp, create_date=@cd, create_user_id='dm',
                  on_date='', on_time_1=@on1, off_time_1=@off1, on_time_2=@on2, off_time_2=@off2,
+                 on_time_3=@on3, off_time_3=@off3,
                  total_minute=@total, on_late_minute=@late, off_early_minute=@early, absent_minute=@absent,
                  process_result=@pr, manual_result_id=@pr, manual_result_val=@mrv,
                  manual_result_id2='', manual_result_val2=0,
@@ -502,13 +543,13 @@ public static class HrProcessService
             begin
               insert into timer_list
                  (emp_id, class_date, card_no, class_id, dept_id, group_id, create_date, create_user_id,
-                  on_date, on_time_1, off_time_1, on_time_2, off_time_2,
+                  on_date, on_time_1, off_time_1, on_time_2, off_time_2, on_time_3, off_time_3,
                   total_minute, on_late_minute, off_early_minute, absent_minute,
                   process_result, manual_result_id, manual_result_val, manual_result_id2, manual_result_val2,
                   note_info, s1, n1, n2, n3, n4, n5, n6, n7, n8,
                   adjust_flag, overtime_minute, factor_overtime_minute)
               values (@emp, @d, @card, @cls, @dept, @grp, @cd, 'dm',
-                  '', @on1, @off1, @on2, @off2,
+                  '', @on1, @off1, @on2, @off2, @on3, @off3,
                   @total, @late, @early, @absent,
                   @pr, @pr, @mrv, '', 0,
                   '', '', 0, 0, 0, 0, 0, 0, 0, 0,
@@ -529,6 +570,8 @@ public static class HrProcessService
         cmd.Parameters.AddWithValue("@off1", r.Off1);
         cmd.Parameters.AddWithValue("@on2", r.On2);
         cmd.Parameters.AddWithValue("@off2", r.Off2);
+        cmd.Parameters.AddWithValue("@on3", r.On3);
+        cmd.Parameters.AddWithValue("@off3", r.Off3);
         cmd.Parameters.AddWithValue("@total", r.Total);
         cmd.Parameters.AddWithValue("@late", r.Late);
         cmd.Parameters.AddWithValue("@early", r.Early);
@@ -568,37 +611,16 @@ public static class HrProcessService
         public string GroupId { get; init; } = "";
     }
 
-    private sealed class ClassDef
+    private static async Task<Dictionary<string, ShiftService.ShiftDef>> LoadClassesAsync(
+        SqlConnection conn, string cs, CancellationToken ct)
     {
-        public string ClassId { get; init; } = "1";
-        public string Name { get; init; } = "";
-        public List<(int Beg, int End)> Segs { get; init; } = new();
-    }
-
-    private static async Task<Dictionary<string, ClassDef>> LoadClassesAsync(SqlConnection conn, CancellationToken ct)
-    {
-        var map = new Dictionary<string, ClassDef>(StringComparer.OrdinalIgnoreCase);
-        await using var cmd = new SqlCommand("select * from timer_class_def", conn) { CommandTimeout = 60 };
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        while (await r.ReadAsync(ct))
-        {
-            var id = Str(r, "class_id");
-            if (id == "") continue;
-            var segs = new List<(int, int)>();
-            for (var i = 1; i <= 5; i++)
-            {
-                var b = AttendanceService.ParseClock(Str(r, $"beg_time_{i}"), -1);
-                var e = AttendanceService.ParseClock(Str(r, $"end_time_{i}"), -1);
-                if (b >= 0 && e > b) segs.Add((b, e));
-            }
-            if (segs.Count == 0) continue;
-            map[id] = new ClassDef { ClassId = id, Name = Str(r, "name"), Segs = segs };
-        }
-        if (!map.ContainsKey("1"))
-            map["1"] = new ClassDef { ClassId = "1", Name = "默认(08:00-12:00,13:30-17:30)", Segs = new List<(int, int)> { (480, 720), (810, 1050) } };
+        var list = await ShiftService.LoadAsync(cs, ct);
+        var map = list.Where(d => d.Segs.Count > 0)
+                      .GroupBy(d => d.ClassId, StringComparer.OrdinalIgnoreCase)
+                      .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        if (!map.ContainsKey("1")) map["1"] = ShiftService.Fallback();
         return map;
     }
-
     private static async Task<Dictionary<string, string>> LoadAssignAsync(SqlConnection conn, string day, CancellationToken ct)
     {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -733,84 +755,24 @@ public static class HrProcessService
 
     // ---------- 核心算法 ----------
 
-    private sealed record CalcResult(string On1, string Off1, string On2, string Off2, int Total, int Late, int Early, int Absent);
+    private sealed record CalcResult(string On1, string Off1, string On2, string Off2, string On3, string Off3,
+        int Total, int Late, int Early, int Absent, int Punches, int Valid, string Unused);
 
     /// <summary>
-    /// 按 HR 的口径折当天的打卡：打卡按时间顺序配对成「上班 / 下班」，
-    /// 第 1、2 张给第一段，第 3、4 张给第二段……；每段分钟数封顶为该段时长；
-    /// 一段里一张卡都没有记缺勤；只有上班卡没有下班卡记 0 分钟（人还没走，不算缺勤）。
-    /// 只有一段的班次（如 08:00-17:30）直接取当天首末卡。
+    /// 按「班次窗口」折当天的打卡（ShiftService.Match）：每段的上班卡取窗口内最早一张、下班卡取窗口内最晚一张，
+    /// 一张卡只用一次，落在所有窗口之外的记「无效卡」不参与工时。
+    /// 以前是「第 1、2 张卡给第一段，第 3、4 张给第二段」，中午 12:00 连打 4 次卡就会被当成第二段的上下班，
+    /// 工时和迟到早退全乱；现在按班次窗口归类就不会。
+    /// 支持 3 段（6 次卡），写 timer_list 的 on_time_1..3 / off_time_1..3。
     /// </summary>
-    private static CalcResult Calc(ClassDef def, List<int> times)
+    private static CalcResult Calc(ShiftService.ShiftDef def, List<int> times, int grace)
     {
-        var on = new[] { "", "", "" };
-        var off = new[] { "", "", "" };
-        var total = 0;
-        var absent = 0;
-        var late = 0;
-        var early = 0;
-
-        if (def.Segs.Count == 1)
-        {
-            var (beg, end) = def.Segs[0];
-            var len = end - beg;
-            var ts = times.Where(t => t <= end + 30).ToList();
-            if (ts.Count == 0)
-            {
-                absent += len;
-            }
-            else
-            {
-                on[0] = Fmt(ts[0]);
-                if (ts.Count >= 2)
-                {
-                    off[0] = Fmt(ts[^1]);
-                    total += Math.Min(ts[^1] - ts[0], len);
-                }
-            }
-        }
-        else
-        {
-            for (var i = 0; i < def.Segs.Count && i < 3; i++)
-            {
-                var (beg, end) = def.Segs[i];
-                var len = end - beg;
-                var onIdx = i * 2;
-                var offIdx = onIdx + 1;
-
-                if (times.Count <= onIdx || times[onIdx] > end + 30)
-                {
-                    absent += len;
-                    continue;
-                }
-
-                on[i] = Fmt(times[onIdx]);
-                if (times.Count <= offIdx || times[offIdx] > end + 30) continue;
-
-                off[i] = Fmt(times[offIdx]);
-                total += Math.Min(Math.Max(times[offIdx] - times[onIdx], 0), len);
-            }
-        }
-
-        // 迟到：第一段的上班卡晚于第一段上班时间
-        var firstPunch = times.Count > 0 ? times[0] : -1;
-        if (firstPunch >= 0 && def.Segs.Count > 0 && firstPunch > def.Segs[0].Beg)
-            late = Math.Min(firstPunch - def.Segs[0].Beg, 600);
-
-        // 早退：当天最后一张卡早于最后一段下班时间
-        var lastPunch = times.Count > 0 ? times[^1] : -1;
-        var lastSeg = def.Segs.Count > 0 ? def.Segs[^1] : (Beg: 0, End: 0);
-        if (lastPunch >= 0 && lastSeg.End > 0 && lastPunch < lastSeg.End && lastPunch >= lastSeg.Beg)
-            early = Math.Min(lastSeg.End - lastPunch, 600);
-
-        return new CalcResult(on[0], off[0], on[1], off[1], total, late, early, absent);
-    }
-
-    private static string Fmt(int minutes)
-    {
-        if (minutes < 0) return "";
-        var h = minutes / 60;
-        var m = minutes % 60;
-        return $"{h:00}{m:00}00";
+        var m = ShiftService.Match(def, times, grace);
+        string At(int i, bool off) => i < m.Segs.Count ? (off ? m.Segs[i].Off : m.Segs[i].On) : "";
+        return new CalcResult(
+            At(0, false), At(0, true),
+            At(1, false), At(1, true),
+            At(2, false), At(2, true),
+            m.Total, m.Late, m.Early, m.Absent, m.Punches, m.Used.Count, m.UnusedText);
     }
 }
