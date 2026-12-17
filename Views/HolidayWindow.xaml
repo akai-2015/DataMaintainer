@@ -1,0 +1,88 @@
+<Window x:Class="DataMaintainer.Views.HolidayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="节假日 · 国假 3 倍 / 调休上班" Width="760" Height="560"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource Bg}"
+        FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True">
+    <Grid Margin="20,16,20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="2,0,2,14">
+            <TextBlock Text="节假日" Style="{StaticResource H1}" />
+            <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,0"
+                       Text="国假这两天整天算加班、3 倍；调休上班（周末补班）按平日算（8 小时正班、超出 1.5 倍）。日账的「正班/加班/倍率」就按这张表算。" />
+        </StackPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="14,12" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="日期" Style="{StaticResource FieldLabel}" VerticalAlignment="Center"
+                           Margin="0,0,8,0" />
+                <DatePicker x:Name="DayPicker" Grid.Column="1" Width="150" />
+                <TextBlock Text="名称" Style="{StaticResource FieldLabel}" Grid.Column="2"
+                           VerticalAlignment="Center" Margin="14,0,8,0" />
+                <TextBox x:Name="NameBox" Grid.Column="3" Width="170" Height="30" Padding="8,4"
+                         VerticalContentAlignment="Center" ToolTip="例：春节 / 国庆 / 周日补班" />
+                <TextBlock Text="类型" Style="{StaticResource FieldLabel}" Grid.Column="4"
+                           VerticalAlignment="Center" Margin="14,0,8,0" />
+                <ComboBox x:Name="KindCombo" Grid.Column="5" Width="128" Height="30" SelectedIndex="0">
+                    <ComboBoxItem Content="国假 3 倍" Tag="H" />
+                    <ComboBoxItem Content="调休上班" Tag="W" />
+                </ComboBox>
+                <Button x:Name="SaveButton" Grid.Column="7" Content="保存" Click="Save_Click"
+                        Style="{StaticResource Primary}" MinWidth="80" Height="30" Margin="12,0,0,0" />
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="12,10">
+            <DockPanel>
+                <Grid DockPanel.Dock="Top" Margin="4,0,4,8">
+                    <TextBlock x:Name="CountText" Style="{StaticResource Caption}" Text="—" />
+                </Grid>
+                <DataGrid x:Name="HolidayGrid" IsReadOnly="True" SelectionMode="Single"
+                          AutoGenerateColumns="False" HeadersVisibility="Column"
+                          HorizontalScrollBarVisibility="Auto">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="日期" Binding="{Binding DayText}" Width="1*" MinWidth="110" />
+                        <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="2*" MinWidth="160" />
+                        <DataGridTextColumn Header="类型" Binding="{Binding KindText}" Width="1*" MinWidth="100" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+        </Border>
+
+        <Border Grid.Row="3" Margin="0,12,0,0" Style="{StaticResource CardTight}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Ellipse Width="7" Height="7" Fill="{StaticResource Success}" VerticalAlignment="Center"
+                         Margin="2,0,8,0" />
+                <TextBlock x:Name="StatusText" Grid.Column="1" Text="就绪" VerticalAlignment="Center"
+                           FontSize="12" Foreground="{StaticResource TextSoft}" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button Content="删除选中" Click="Delete_Click" MinWidth="88" Height="32"
+                            Style="{StaticResource Ghost}" />
+                    <Button Content="关闭" Click="Close_Click" MinWidth="76" Height="32" Margin="8,0,0,0" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

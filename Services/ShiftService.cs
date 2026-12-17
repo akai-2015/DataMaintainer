@@ -43,6 +43,9 @@ public static class ShiftService
         public string SegCountText => SegCount == 0 ? "—" : $"{SegCount} 段 · {SegCount * 2} 次卡";
         public string StateText => Stopped ? "停用" : "启用";
 
+        /// <summary>下拉里显示用：「1 职员」。</summary>
+        public string Title => $"{ClassId} {Name}".Trim();
+
         public ShiftDef Clone() => new()
         {
             ClassId = ClassId,
@@ -417,13 +420,25 @@ public static class ShiftService
         return Convert.ToInt32(await cnt.ExecuteScalarAsync(ct));
     }
 
-    /// <summary>某天该人的班次：排班 → 自动匹配 → 默认。</summary>
-    public static ShiftDef ResolveFor(string classIdFromAssign, IEnumerable<ShiftDef> defs,
-        IReadOnlyList<int> times)
+    /// <summary>
+    /// 某天该人的班次：个人排班 → 辅助分组的默认班次 → 自动匹配 → 默认 1 职员。
+    /// 组默认班次只要跟当天打卡对得上（至少有一张卡落进它的窗口）就用它，
+    /// 完全对不上（例如职员临时被拉去上夜班）才去自动匹配，免得把白班的人按夜班算。
+    /// </summary>
+    public static ShiftDef ResolveFor(string classIdFromAssign, string groupDefault,
+        IEnumerable<ShiftDef> defs, IReadOnlyList<int> times, int grace = 0)
     {
         var list = defs.ToList();
         if (!string.IsNullOrWhiteSpace(classIdFromAssign) && classIdFromAssign != "#")
             return Resolve(list, classIdFromAssign);
+
+        if (!string.IsNullOrWhiteSpace(groupDefault))
+        {
+            var g = Resolve(list, groupDefault);
+            if (g.ClassId == groupDefault.Trim() &&
+                (times.Count == 0 || Match(g, times, grace).Used.Count > 0))
+                return g;
+        }
 
         var auto = AutoMatch(list.Where(d => d.ClassId != "#"), times);
         return auto ?? Resolve(list, "1");

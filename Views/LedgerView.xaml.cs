@@ -127,6 +127,22 @@ public partial class LedgerView : UserControl
         }
     }
 
+    /// <summary>节假日维护：国假 3 倍那天要在这里登记，不然只能按周六周日 2 倍算。</summary>
+    private async void Holidays_Click(object sender, RoutedEventArgs e)
+    {
+        if (_config is null) return;
+        try
+        {
+            var win = new HolidayWindow(_config, _log) { Owner = Window.GetWindow(this) };
+            win.ShowDialog();
+            if (win.Changed) await QueryAsync();
+        }
+        catch (Exception ex)
+        {
+            PushStatus("打开节假日失败：" + ex.Message);
+        }
+    }
+
     private async void QuickToday_Click(object sender, RoutedEventArgs e)
     {
         var t = DateTime.Today;
@@ -189,6 +205,12 @@ public partial class LedgerView : UserControl
         public string Cls { get; init; } = "";
         public string CardsText { get; init; } = "";
         public string TotalText { get; init; } = "";
+        /// <summary>平日 8 小时以内的正班小时；周末/国假整天记加班，这里是「—」。</summary>
+        public string RegularText { get; init; } = "—";
+        /// <summary>加班小时（平日超 8 小时的部分、周六周日全天、国假全天）。</summary>
+        public string OtText { get; init; } = "—";
+        /// <summary>加班倍率：×1.5 平日 / ×2 周末 / ×3 国假。</summary>
+        public string FactorText { get; init; } = "—";
         public string LateText { get; init; } = "";
         public string EarlyText { get; init; } = "";
         public string AbsentText { get; init; } = "";
@@ -221,28 +243,41 @@ public partial class LedgerView : UserControl
                 r.Day == todayKey && r.On1 != "—" && r.Off1 == "—" && r.Off2 == "—" && r.Off3 == "—"
                 && r.Absent == 0 && r.Result != "C";
 
-            _all = rows.Select(r => new LedgerVm
+            // 正班/加班拆分要按日期算（平日 8h 正班、周六周日 2 倍、国假 3 倍），先把区间的节假日读进来
+            var holidays = await WageService.RangeAsync(
+                AttendanceService.ResolveConnectionString(_config),
+                from.ToString("yyyyMMdd"), to.ToString("yyyyMMdd"), CancellationToken.None);
+
+            _all = rows.Select(r =>
             {
-                Day = r.Day,
-                EmpId = r.EmpId,
-                Name = r.Name,
-                Dept = r.Dept,
-                On1 = r.On1,
-                Off1 = InShift(r) ? "…" : r.Off1,
-                On2 = r.On2,
-                Off2 = r.Off2,
-                On3 = r.On3,
-                Off3 = r.Off3,
-                Cls = r.Cls == "" ? "—" : r.Cls,
-                CardsText = r.CardsText,
-                TotalText = InShift(r) ? "…" : r.Total > 0 ? (r.Total / 60d).ToString("0.00") : "—",
-                LateText = r.Late > 0 ? r.Late + "′" : "",
-                EarlyText = r.Early > 0 ? r.Early + "′" : "",
-                AbsentText = r.Absent > 0 ? r.Absent + "′" : "",
-                Result = r.Result,
-                ResultText = InShift(r) ? "在班" : ResultText(r.Result),
-                ByText = ByText(r.By),
-                IsInShift = InShift(r)
+                var split = SplitOf(r.Total, r.Day, holidays);
+                var live = InShift(r);
+                return new LedgerVm
+                {
+                    Day = r.Day,
+                    EmpId = r.EmpId,
+                    Name = r.Name,
+                    Dept = r.Dept,
+                    On1 = r.On1,
+                    Off1 = live ? "…" : r.Off1,
+                    On2 = r.On2,
+                    Off2 = r.Off2,
+                    On3 = r.On3,
+                    Off3 = r.Off3,
+                    Cls = r.Cls == "" ? "—" : r.Cls,
+                    CardsText = r.CardsText,
+                    TotalText = live ? "…" : r.Total > 0 ? (r.Total / 60d).ToString("0.00") : "—",
+                    RegularText = live ? "…" : split.RegularText,
+                    OtText = live ? "…" : split.OtText,
+                    FactorText = live ? "…" : split.FactorText,
+                    LateText = r.Late > 0 ? r.Late + "′" : "",
+                    EarlyText = r.Early > 0 ? r.Early + "′" : "",
+                    AbsentText = r.Absent > 0 ? r.Absent + "′" : "",
+                    Result = r.Result,
+                    ResultText = live ? "在班" : ResultText(r.Result),
+                    ByText = ByText(r.By),
+                    IsInShift = live
+                };
             }).ToList();
 
             Render();
@@ -260,8 +295,19 @@ public partial class LedgerView : UserControl
         }
     }
 
-    private static string ResultText(string r) => r switch
+    /// <summary>一天的实际出勤拆正班/加班：平日 8h 以内正班、超出 1.5 倍；周六周日整天 2 倍；国假 3 倍。</summary>
+    private static WageService.PaySplit SplitOf(int totalMin, string day, Dictionary<string, WageService.Holiday> hol)
     {
+        if (totalMin <= 0) return new WageService.PaySplit(0, 0, 1.5);
+        var key = day.Replace("-", "");
+        if (!DateTime.TryParseExact(key, "yyyyMMdd", null,
+                System.Globalization.DateTimeStyles.None, out var d))
+            return new WageService.PaySplit(0, 0, 1.5);
+        hol.TryGetValue(key, out var h);
+        return WageService.Split(totalMin, d, h);
+    }
+
+    private static string ResultText(string r) => r switch    {
         "C" => "缺勤",
         "A" => "迟到",
         "B" => "早退",
@@ -291,12 +337,15 @@ public partial class LedgerView : UserControl
 
         var persons = _all.Select(r => r.EmpId).Distinct().Count();
         var hours = _all.Sum(r => Text2Int(r.TotalText)) / 60d;
+        var regular = _all.Sum(r => Text2Int(r.RegularText)) / 60d;
+        var ot = _all.Sum(r => Text2Int(r.OtText)) / 60d;
         var absent = _all.Count(r => r.Result == "C");
         var dm = _all.Count(r => r.ByText == "本工具补");
         var hr = _all.Count(r => r.ByText == "HR 处理");
         var inShift = _all.Count(r => r.IsInShift);
 
         StatsText.Text = $"{_all.Count:N0} 行 · {persons:N0} 人 · 出勤合计 {hours:N1} h" +
+                         $"（正班 {regular:N1} h / 加班 {ot:N1} h）" +
                          (inShift > 0 ? $" · 在班未下班 {inShift:N0} 人" : "") +
                          (_badOnly ? $"  （筛后 {_rows.Count:N0} 行）" : "");
         CountText.Text = _rows.Count == _all.Count
@@ -335,13 +384,14 @@ public partial class LedgerView : UserControl
         try
         {
             var sb = new StringBuilder();
-            sb.AppendLine("日期,工号,姓名,部门,班次,上班1,下班1,上班2,下班2,上班3,下班3,卡(有效/全部),出勤(h),迟到,早退,缺勤,状态,谁写的");
+            sb.AppendLine("日期,工号,姓名,部门,班次,上班1,下班1,上班2,下班2,上班3,下班3,卡(有效/全部),出勤(h),正班(h),加班(h),倍率,迟到,早退,缺勤,状态,谁写的");
             foreach (var r in _rows)
                 sb.AppendLine(string.Join(",", new[]
                 {
                     r.Day, r.EmpId, r.Name, r.Dept, r.Cls, r.On1, r.Off1, r.On2, r.Off2, r.On3, r.Off3,
                     r.CardsText,
-                    r.TotalText, r.LateText, r.EarlyText, r.AbsentText, r.ResultText, r.ByText
+                    r.TotalText, r.RegularText, r.OtText, r.FactorText,
+                    r.LateText, r.EarlyText, r.AbsentText, r.ResultText, r.ByText
                 }.Select(Csv)));
 
             File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));

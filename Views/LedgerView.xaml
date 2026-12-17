@@ -25,11 +25,12 @@
                                    FontFamily="Consolas" />
                     </Border>
                 </StackPanel>
-                <TextBlock Text="HR 的日账到底落了什么：一天最多 3 段 6 次卡，只认落在班次窗口里的卡；无效卡在「卡 有效/全部」里能看出来"
+                <TextBlock Text="HR 的日账到底落了什么：一天最多 3 段 6 次卡，只认落在班次窗口里的卡；正班/加班按「平日 8 小时正班、超出 ×1.5，周六日 ×2，国假 ×3」拆"
                            Style="{StaticResource Caption}" Margin="0,6,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button Content="班次管理" Click="Shifts_Click" MinWidth="96" Height="32" />
+                <Button Content="节假日" Click="Holidays_Click" MinWidth="76" Height="32" Margin="8,0,0,0" />
                 <Button Content="刷新" Click="Refresh_Click" MinWidth="72" Height="32" Margin="8,0,0,0" />
                 <Button Content="导出 CSV" Click="Export_Click" MinWidth="92" Height="32" Style="{StaticResource Ghost}" />
             </StackPanel>
@@ -128,7 +129,8 @@
                                FontSize="10.5"
                                Text="旧系统看不到时：先去掉「计算结果」的勾再点刷新，仍为空就重开客户端（它读中间层缓存）" />
                 </Grid>
-                <DataGrid x:Name="LedgerGrid" IsReadOnly="True">
+                <DataGrid x:Name="LedgerGrid" IsReadOnly="True"
+                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                     <DataGrid.RowStyle>
                         <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
                             <Style.Triggers>
@@ -142,24 +144,27 @@
                         </Style>
                     </DataGrid.RowStyle>
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="日期" Binding="{Binding Day}" Width="96" />
-                        <DataGridTextColumn Header="工号" Binding="{Binding EmpId}" Width="88" />
-                        <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="96" />
-                        <DataGridTextColumn Header="部门" Binding="{Binding Dept}" Width="104" />
-                        <DataGridTextColumn Header="班次" Binding="{Binding Cls}" Width="88" />
-                        <DataGridTextColumn Header="上班 1" Binding="{Binding On1}" Width="68" />
-                        <DataGridTextColumn Header="下班 1" Binding="{Binding Off1}" Width="68" />
-                        <DataGridTextColumn Header="上班 2" Binding="{Binding On2}" Width="68" />
-                        <DataGridTextColumn Header="下班 2" Binding="{Binding Off2}" Width="68" />
-                        <DataGridTextColumn Header="上班 3" Binding="{Binding On3}" Width="68" />
-                        <DataGridTextColumn Header="下班 3" Binding="{Binding Off3}" Width="68" />
-                        <DataGridTextColumn Header="卡 有效/全部" Binding="{Binding CardsText}" Width="92" />
-                        <DataGridTextColumn Header="出勤(h)" Binding="{Binding TotalText}" Width="72" />
-                        <DataGridTextColumn Header="迟到" Binding="{Binding LateText}" Width="58" />
-                        <DataGridTextColumn Header="早退" Binding="{Binding EarlyText}" Width="58" />
-                        <DataGridTextColumn Header="缺勤" Binding="{Binding AbsentText}" Width="58" />
-                        <DataGridTextColumn Header="状态" Binding="{Binding ResultText}" Width="72" />
-                        <DataGridTextColumn Header="谁写的" Binding="{Binding ByText}" Width="*" />
+                        <DataGridTextColumn Header="日期" Binding="{Binding Day}" Width="0.95*" MinWidth="90" />
+                        <DataGridTextColumn Header="工号" Binding="{Binding EmpId}" Width="0.85*" MinWidth="76" />
+                        <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="0.9*" MinWidth="76" />
+                        <DataGridTextColumn Header="部门" Binding="{Binding Dept}" Width="1.05*" MinWidth="86" />
+                        <DataGridTextColumn Header="班次" Binding="{Binding Cls}" Width="0.9*" MinWidth="74" />
+                        <DataGridTextColumn Header="上班 1" Binding="{Binding On1}" Width="0.72*" MinWidth="60" />
+                        <DataGridTextColumn Header="下班 1" Binding="{Binding Off1}" Width="0.72*" MinWidth="60" />
+                        <DataGridTextColumn Header="上班 2" Binding="{Binding On2}" Width="0.72*" MinWidth="60" />
+                        <DataGridTextColumn Header="下班 2" Binding="{Binding Off2}" Width="0.72*" MinWidth="60" />
+                        <DataGridTextColumn Header="上班 3" Binding="{Binding On3}" Width="0.72*" MinWidth="60" />
+                        <DataGridTextColumn Header="下班 3" Binding="{Binding Off3}" Width="0.72*" MinWidth="60" />
+                        <DataGridTextColumn Header="卡 有效/全部" Binding="{Binding CardsText}" Width="0.95*" MinWidth="82" />
+                        <DataGridTextColumn Header="出勤(h)" Binding="{Binding TotalText}" Width="0.72*" MinWidth="62" />
+                        <DataGridTextColumn Header="正班(h)" Binding="{Binding RegularText}" Width="0.72*" MinWidth="62" />
+                        <DataGridTextColumn Header="加班(h)" Binding="{Binding OtText}" Width="0.72*" MinWidth="62" />
+                        <DataGridTextColumn Header="倍率" Binding="{Binding FactorText}" Width="0.6*" MinWidth="52" />
+                        <DataGridTextColumn Header="迟到" Binding="{Binding LateText}" Width="0.55*" MinWidth="50" />
+                        <DataGridTextColumn Header="早退" Binding="{Binding EarlyText}" Width="0.55*" MinWidth="50" />
+                        <DataGridTextColumn Header="缺勤" Binding="{Binding AbsentText}" Width="0.55*" MinWidth="50" />
+                        <DataGridTextColumn Header="状态" Binding="{Binding ResultText}" Width="0.7*" MinWidth="58" />
+                        <DataGridTextColumn Header="谁写的" Binding="{Binding ByText}" Width="0.9*" MinWidth="72" />
                     </DataGrid.Columns>
                 </DataGrid>
             </DockPanel>

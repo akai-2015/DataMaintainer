@@ -52,10 +52,10 @@
                               SelectionChanged="ShiftGrid_SelectionChanged"
                               AutoGenerateColumns="False" HeadersVisibility="Column">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="编号" Binding="{Binding ClassId}" Width="64" />
-                            <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="120" />
-                            <DataGridTextColumn Header="时段" Binding="{Binding Brief}" Width="*" />
-                            <DataGridTextColumn Header="状态" Binding="{Binding StateText}" Width="56" />
+                            <DataGridTextColumn Header="编号" Binding="{Binding ClassId}" Width="0.7*" MinWidth="58" />
+                            <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="1*" MinWidth="104" />
+                            <DataGridTextColumn Header="时段" Binding="{Binding Brief}" Width="1.7*" MinWidth="150" />
+                            <DataGridTextColumn Header="状态" Binding="{Binding StateText}" Width="0.6*" MinWidth="54" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -148,6 +148,57 @@
                         </Grid>
                         <TextBlock x:Name="AssignText" Style="{StaticResource Caption}" Margin="2,8,0,0"
                                    Text="把区间内该部门在职员工的排班改成当前班次（写 timer_class_emp，会先清掉这段区间的旧排班）。" />
+
+                        <!-- 按辅助分组排班 -->
+                        <TextBlock Text="按辅助分组排班（职员走职员、员工走员工）" Style="{StaticResource Section}" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="分组" Style="{StaticResource FieldLabel}" VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+                            <ComboBox x:Name="GroupCombo" Grid.Column="1" Width="188" Height="30"
+                                      DisplayMemberPath="PickerText" SelectionChanged="GroupCombo_SelectionChanged" />
+                            <TextBlock Text="默认班次" Grid.Column="2" Style="{StaticResource FieldLabel}"
+                                       VerticalAlignment="Center" Margin="14,0,8,0" />
+                            <ComboBox x:Name="GroupClassCombo" Grid.Column="3" Width="188" Height="30"
+                                      DisplayMemberPath="Title" />
+                            <TextBlock Text="工作日" Grid.Column="4" Style="{StaticResource FieldLabel}"
+                                       VerticalAlignment="Center" Margin="14,0,8,0" />
+                            <TextBox x:Name="GroupDaysBox" Grid.Column="5" Width="92" Height="30" Padding="8,4"
+                                     VerticalContentAlignment="Center" FontFamily="Consolas" Text="12345"
+                                     ToolTip="1~7 = 周一到周日：绝大多数组 12345（周六按加班 2 倍、不判缺勤）；保安/夜班 1234567" />
+                            <Button x:Name="GroupSaveButton" Grid.Column="6" Content="保存分组默认"
+                                    Click="GroupSave_Click" Style="{StaticResource Ghost}" Height="30"
+                                    MinWidth="112" Margin="10,0,0,0" HorizontalAlignment="Left" />
+                        </Grid>
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="GroupAssignButton" Content="按分组套用到上面的日期区间"
+                                    Click="GroupAssign_Click" Style="{StaticResource Primary}" Height="30"
+                                    MinWidth="212" />
+                            <TextBlock Text="单人指定" Grid.Column="1" Style="{StaticResource FieldLabel}"
+                                       VerticalAlignment="Center" Margin="18,0,8,0" />
+                            <TextBox x:Name="EmpBox" Grid.Column="2" Width="120" Height="30" Padding="8,4"
+                                     VerticalContentAlignment="Center" ToolTip="工号，如 NO008：特殊人员（职员临时上夜班）单独套" />
+                            <Button x:Name="EmpAssignButton" Grid.Column="3" Content="套用到该人"
+                                    Click="EmpAssign_Click" Style="{StaticResource Ghost}" Height="30"
+                                    MinWidth="96" Margin="8,0,0,0" />
+                        </Grid>
+                        <TextBlock x:Name="GroupText" Style="{StaticResource Caption}" Margin="2,8,0,0"
+                                   Text="分组默认班次只影响「没排班的人」：个人排班优先 → 分组默认 → 自动匹配打卡。非工作日（例如周六、周日）不排班，也不判缺勤；周六出勤在日账里按周末 2 倍算。" />
                     </StackPanel>
                 </ScrollViewer>
             </Border>

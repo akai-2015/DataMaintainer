@@ -139,6 +139,7 @@ public partial class ShiftWindow : Window
     {
         await LoadShiftsAsync();
         await LoadDeptsAsync();
+        await LoadGroupsAsync();
     }
 
     private async Task LoadShiftsAsync()
@@ -479,6 +480,154 @@ public partial class ShiftWindow : Window
         finally
         {
             AssignButton.IsEnabled = true;
+        }
+    }
+
+    // ---------- 辅助分组 ----------
+
+    private List<GroupShiftService.Rule> _groups = new();
+
+    private async Task LoadGroupsAsync()
+    {
+        try
+        {
+            var keep = (GroupCombo.SelectedItem as GroupShiftService.Rule)?.GroupId;
+            _groups = await GroupShiftService.LoadAsync(Cs, CancellationToken.None);
+            GroupCombo.ItemsSource = _groups;
+            GroupClassCombo.ItemsSource = _defs;
+            if (_groups.Count == 0) return;
+            GroupCombo.SelectedItem = _groups.FirstOrDefault(g => g.GroupId == keep) ?? _groups[0];
+        }
+        catch (Exception ex)
+        {
+            PushStatus("读辅助分组失败：" + ex.Message);
+        }
+    }
+
+    private void GroupCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (GroupCombo.SelectedItem is not GroupShiftService.Rule r) return;
+        GroupDaysBox.Text = r.WorkDays;
+        GroupClassCombo.SelectedItem = _defs.FirstOrDefault(d => d.ClassId == r.ClassId);
+        GroupText.Text = $"{r.GroupText}：{r.Count:N0} 人在职，默认 {r.ClassText}，{r.DaysText}上班。";
+    }
+
+    private async void GroupSave_Click(object sender, RoutedEventArgs e)
+    {
+        if (GroupCombo.SelectedItem is not GroupShiftService.Rule r)
+        {
+            PushStatus("先选分组");
+            return;
+        }
+        var cls = (GroupClassCombo.SelectedItem as ShiftService.ShiftDef)?.ClassId ?? "";
+        try
+        {
+            GroupSaveButton.IsEnabled = false;
+            var err = await GroupShiftService.SaveRuleAsync(Cs, r.GroupId, cls, GroupDaysBox.Text,
+                CancellationToken.None);
+            if (err != "")
+            {
+                PushStatus(err);
+                return;
+            }
+            Changed = true;
+            await LoadGroupsAsync();
+            PushStatus($"分组 {r.GroupText} 的默认班次已保存：{(cls == "" ? "不指定" : cls)}，工作日 {GroupDaysBox.Text}");
+            _log?.Write($"[班次] 分组默认 {r.GroupId} → {cls} / {GroupDaysBox.Text}");
+        }
+        catch (Exception ex)
+        {
+            PushStatus("保存分组默认失败：" + ex.Message);
+        }
+        finally
+        {
+            GroupSaveButton.IsEnabled = true;
+        }
+    }
+
+    private async void GroupAssign_Click(object sender, RoutedEventArgs e)
+    {
+        if (GroupCombo.SelectedItem is not GroupShiftService.Rule r)
+        {
+            PushStatus("先选分组");
+            return;
+        }
+        var cls = (GroupClassCombo.SelectedItem as ShiftService.ShiftDef)?.ClassId ?? "";
+        if (cls == "")
+        {
+            PushStatus("先给这个分组选一个默认班次");
+            return;
+        }
+        var from = FromPicker.SelectedDate ?? DateTime.Today;
+        var to = ToPicker.SelectedDate ?? from;
+        if (from > to) (from, to) = (to, from);
+        var days = GroupDaysBox.Text.Trim();
+
+        var ok = MessageBox.Show(this,
+            $"把 {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd} 里 {r.GroupText}（{r.Count:N0} 人）" +
+            $"在「{GroupShiftService.DaysTextOf(days)}」的排班都写成「{cls}」，其余日子不动？\n\n" +
+            "个人单独指定的排班会被这天的组排班覆盖（要保留就之后再用「套用到该人」改回来）。",
+            "按分组套排班", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (ok != MessageBoxResult.OK) return;
+
+        try
+        {
+            GroupAssignButton.IsEnabled = false;
+            PushStatus("正在按分组写排班…");
+            var n = await GroupShiftService.AssignGroupAsync(Cs, from, to, r.GroupId, cls, days,
+                CancellationToken.None);
+            var msg = $"已套用：{r.GroupText} {from:MM-dd}~{to:MM-dd} 共 {n:N0} 行排班 = {cls}（{GroupShiftService.DaysTextOf(days)}）";
+            GroupText.Text = msg;
+            PushStatus(msg);
+            Changed = true;
+            _log?.Write($"[班次] 分组套排班 {r.GroupId} {from:yyyyMMdd}-{to:yyyyMMdd} → {cls}，{n} 行");
+        }
+        catch (Exception ex)
+        {
+            PushStatus("按分组套排班失败：" + ex.Message);
+            GroupText.Text = "失败：" + ex.Message;
+        }
+        finally
+        {
+            GroupAssignButton.IsEnabled = true;
+        }
+    }
+
+    private async void EmpAssign_Click(object sender, RoutedEventArgs e)
+    {
+        var emp = EmpBox.Text.Trim();
+        var cls = (GroupClassCombo.SelectedItem as ShiftService.ShiftDef)?.ClassId
+                  ?? (ShiftGrid.SelectedItem as ShiftService.ShiftDef)?.ClassId ?? "";
+        if (emp == "")
+        {
+            PushStatus("填一下工号");
+            return;
+        }
+        if (cls == "")
+        {
+            PushStatus("先选一个班次（分组默认班次或左边列表里选的）");
+            return;
+        }
+        var from = FromPicker.SelectedDate ?? DateTime.Today;
+        var to = ToPicker.SelectedDate ?? from;
+        if (from > to) (from, to) = (to, from);
+        try
+        {
+            EmpAssignButton.IsEnabled = false;
+            var n = await GroupShiftService.AssignEmpAsync(Cs, from, to, emp, cls, CancellationToken.None);
+            var msg = $"已把 {emp} 在 {from:MM-dd}~{to:MM-dd} 的排班指定为 {cls}（{n} 行）";
+            GroupText.Text = msg;
+            PushStatus(msg);
+            Changed = true;
+            _log?.Write($"[班次] 单人排班 {emp} {from:yyyyMMdd}-{to:yyyyMMdd} → {cls}");
+        }
+        catch (Exception ex)
+        {
+            PushStatus("单人排班失败：" + ex.Message);
+        }
+        finally
+        {
+            EmpAssignButton.IsEnabled = true;
         }
     }
 

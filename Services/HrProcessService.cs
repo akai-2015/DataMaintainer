@@ -277,6 +277,11 @@ public static class HrProcessService
             var existing = await LoadExistingAsync(conn, day, ct);
             var punches = await LoadPunchesAsync(conn, day, ct);
             var emps = await LoadEmpsAsync(conn, ct);
+            // 辅助分组 → 默认班次（A 职员 白班 / B 员工 六天制 / E 夜班 …）：没个人排班的人按组来，职员不会被挑到夜班
+            var rules = await GroupShiftService.RulesAsync(cs, ct);
+            var aux = await GroupShiftService.MapAsync(conn, ct);
+            var holidays = await WageService.RangeAsync(cs, day, day, ct);
+            var isHoliday = holidays.TryGetValue(day, out var hol) && hol.Kind == "H";
 
             var rows = new List<PlanRow>();
             foreach (var (empId, times) in punches)
@@ -284,8 +289,12 @@ public static class HrProcessService
                 var emp = emps.GetValueOrDefault(empId);
                 if (emp is null) continue;
 
-                // 有排班按排班；排的是「#」（自动匹配）或没排班，就拿当天打卡去挑最吻合的班次（ShiftService.AutoMatch）
-                var def = ShiftService.ResolveFor(assign.GetValueOrDefault(empId) ?? "", classes.Values, times);
+                // 有排班按排班；排的是「#」（自动匹配）或没排班，先看辅助分组的默认班次，
+                // 组的默认班次跟当天打卡完全对不上（比如职员临时上了夜班）再去挑最吻合的班次
+                var gid = aux.GetValueOrDefault(empId) ?? "";
+                var rule = gid == "" ? null : rules.GetValueOrDefault(gid);
+                var def = ShiftService.ResolveFor(assign.GetValueOrDefault(empId) ?? "", rule?.ClassId ?? "",
+                    classes.Values, times, config.Attendance.GraceMinutes);
 
                 var calc = Calc(def, times, config.Attendance.GraceMinutes);
                 var has = existing.TryGetValue(empId, out var old);
@@ -312,7 +321,10 @@ public static class HrProcessService
 
             // 补缺勤：在职、有卡号、最近 7 天打过卡或当天安排了班次，但今天一张卡都没有的人
             // （只在这一天结账时补，不然中午一跑就把还没上班的人记成缺勤）
-            if (includeAbsent && finalize)
+            // 国假、或者这天本来就不是他那一组的工作日（职员周日、员工周日）不判缺勤。
+            var dayDate = DateTime.TryParseExact(day, "yyyyMMdd", null,
+                System.Globalization.DateTimeStyles.None, out var dd) ? dd.Date : DateTime.Today;
+            if (includeAbsent && finalize && !isHoliday)
             {
                 var recent = await LoadRecentPunchersAsync(conn, day, 7, ct);
                 foreach (var (empId, emp) in emps)
@@ -321,7 +333,12 @@ public static class HrProcessService
                     if (string.IsNullOrWhiteSpace(emp.Card)) continue;
                     if (!recent.Contains(empId) && !assign.ContainsKey(empId)) continue;
 
-                    var def = ShiftService.ResolveFor(assign.GetValueOrDefault(empId) ?? "", classes.Values, new List<int>());
+                    var gid2 = aux.GetValueOrDefault(empId) ?? "";
+                    var rule2 = gid2 == "" ? null : rules.GetValueOrDefault(gid2);
+                    if (rule2 is not null && !GroupShiftService.IsWorkDay(rule2.WorkDays, dayDate)) continue;
+
+                    var def = ShiftService.ResolveFor(assign.GetValueOrDefault(empId) ?? "", rule2?.ClassId ?? "",
+                        classes.Values, new List<int>(), config.Attendance.GraceMinutes);
                     var calc = Calc(def, new List<int>(), config.Attendance.GraceMinutes);
                     var has = existing.TryGetValue(empId, out var old);
                     rows.Add(new PlanRow
