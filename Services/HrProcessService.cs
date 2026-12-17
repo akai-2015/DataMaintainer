@@ -338,14 +338,20 @@ public static class HrProcessService
     {
         // 台账里已经有这个人：只在允许覆盖、或那行本来是本工具写的（dm）时才更新；
         // 没有：插入一行。@pr 是「结果」码，旧系统日账按它显示缺勤（C），跟 HR 的口径对齐。
+        // 列清单、取值口径都跟 HR 自己处理出来的一行一模一样（对照 20261214 的 auto 行），
+        // 差别只有 create_user_id='dm'：旧客户端的日台帐/考勤档案/报表都按这些列显示，
+        // 数值列留 NULL 会让「应出勤天数/实际出勤天数/计算结果」空着，看着像没数据。
         const string sql = """
             if exists(select 1 from timer_list where class_date=@d and emp_id=@emp)
             begin
               update timer_list set
                  card_no=@card, class_id=@cls, dept_id=@dept, group_id=@grp, create_date=@cd, create_user_id='dm',
-                 on_date=@ond, on_time_1=@on1, off_time_1=@off1, on_time_2=@on2, off_time_2=@off2,
+                 on_date='', on_time_1=@on1, off_time_1=@off1, on_time_2=@on2, off_time_2=@off2,
                  total_minute=@total, on_late_minute=@late, off_early_minute=@early, absent_minute=@absent,
-                 process_result=@pr,
+                 process_result=@pr, manual_result_id=@pr, manual_result_val=@mrv,
+                 manual_result_id2='', manual_result_val2=0,
+                 note_info='', s1='',
+                 n1=0, n2=0, n3=0, n4=0, n5=0, n6=0, n7=0, n8=0,
                  adjust_flag=0, overtime_minute=0, factor_overtime_minute=0
                where class_date=@d and emp_id=@emp and (@over=1 or create_user_id='dm');
               select @@rowcount;
@@ -356,11 +362,15 @@ public static class HrProcessService
                  (emp_id, class_date, card_no, class_id, dept_id, group_id, create_date, create_user_id,
                   on_date, on_time_1, off_time_1, on_time_2, off_time_2,
                   total_minute, on_late_minute, off_early_minute, absent_minute,
-                  adjust_flag, overtime_minute, factor_overtime_minute, process_result)
+                  process_result, manual_result_id, manual_result_val, manual_result_id2, manual_result_val2,
+                  note_info, s1, n1, n2, n3, n4, n5, n6, n7, n8,
+                  adjust_flag, overtime_minute, factor_overtime_minute)
               values (@emp, @d, @card, @cls, @dept, @grp, @cd, 'dm',
-                  @ond, @on1, @off1, @on2, @off2,
+                  '', @on1, @off1, @on2, @off2,
                   @total, @late, @early, @absent,
-                  0, 0, 0, @pr);
+                  @pr, @pr, @mrv, '', 0,
+                  '', '', 0, 0, 0, 0, 0, 0, 0, 0,
+                  0, 0, 0);
               select 1;
             end
             """;
@@ -373,7 +383,6 @@ public static class HrProcessService
         cmd.Parameters.AddWithValue("@dept", r.DeptId);
         cmd.Parameters.AddWithValue("@grp", r.GroupId);
         cmd.Parameters.AddWithValue("@cd", createDate);
-        cmd.Parameters.AddWithValue("@ond", Hhmm(r.On1));
         cmd.Parameters.AddWithValue("@on1", r.On1);
         cmd.Parameters.AddWithValue("@off1", r.Off1);
         cmd.Parameters.AddWithValue("@on2", r.On2);
@@ -383,6 +392,8 @@ public static class HrProcessService
         cmd.Parameters.AddWithValue("@early", r.Early);
         cmd.Parameters.AddWithValue("@absent", r.Absent);
         cmd.Parameters.AddWithValue("@pr", r.Absent > 0 ? "C" : "");
+        // HR 的口径：manual_result_val 存「结果对应的小时数」，缺勤行放缺勤小时（4.0 / 8.0），正常行 0
+        cmd.Parameters.AddWithValue("@mrv", Math.Round(r.Absent / 60.0, 2));
         cmd.Parameters.AddWithValue("@over", overwrite ? 1 : 0);
         var o = await cmd.ExecuteScalarAsync(ct);
         return o is null ? 0 : Convert.ToInt32(o);

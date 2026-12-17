@@ -333,6 +333,11 @@
                         <Grid DockPanel.Dock="Top" Margin="4,2,4,8">
                             <TextBlock x:Name="PunchCountText" Style="{StaticResource Caption}" Text="—" />
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <!-- 日账页的一行提示：旧系统那个窗口默认只显示异常，容易误以为没数据 -->
+                                <TextBlock x:Name="LedgerHint" Style="{StaticResource Caption}" Visibility="Collapsed"
+                                           VerticalAlignment="Center" TextAlignment="Right">
+                                    旧系统看不到时：先去掉「计算结果」的勾再点「刷新」，仍为空就重开客户端（它读中间层缓存）
+                                </TextBlock>
                                 <StackPanel x:Name="Legend" Orientation="Horizontal" Visibility="Collapsed">
                                     <Border Background="{StaticResource WarnSoft}" CornerRadius="4" Padding="7,1"
                                             Margin="0,0,6,0">

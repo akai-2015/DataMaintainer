@@ -185,6 +185,7 @@ public partial class AttendanceView : UserControl
         LedgerGrid.Visibility = _ledgerMode ? Visibility.Visible : Visibility.Collapsed;
         FilterBadOnlyButton.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
         Legend.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
+        LedgerHint.Visibility = _ledgerMode ? Visibility.Visible : Visibility.Collapsed;
 
         // 左侧菜单栏：选中的一条挂 Tag=on（模板里画蓝色左条 + 浅蓝底）
         RailPunch.Tag = _summaryMode || _ledgerMode ? null : "on";
