@@ -144,7 +144,26 @@ public partial class WebServiceView : UserControl
 
     private void CopyMcp_Click(object sender, RoutedEventArgs e) => Copy(McpUrlBox.Text);
     private void CopyOt_Click(object sender, RoutedEventArgs e) => Copy(OtUrlBox.Text);
-    private void CopyJson_Click(object sender, RoutedEventArgs e) => Copy(JsonBox.Text);
+
+    /// <summary>复制整段 MCP 配置 JSON（按当前实际在跑的地址与第一把令牌临时拼，避免复制到旧端口）。</summary>
+    private void CopyJson_Click(object sender, RoutedEventArgs e)
+    {
+        string json;
+        try
+        {
+            CurrentIpPort(out var ip, out var port);
+            var tokens = _config?.Web.ActiveTokens();
+            json = BuildJson(ip, port, tokens is { Count: > 0 } ? tokens[0] : "");
+            JsonBox.Text = json;
+        }
+        catch
+        {
+            json = JsonBox.Text;
+        }
+
+        Copy(json);
+        StatusText.Text = $"{DateTime.Now:HH:mm:ss}  已复制整段 MCP 配置，粘到豆包的 MCP 设置（HTTP / 远程）里即可";
+    }
 
     /// <summary>生成一份能直接贴进豆包 / Cherry Studio 的 MCP 配置（带这把令牌）。</summary>
     private static string BuildJson(string ip, int port, string token)

@@ -126,20 +126,32 @@
                                         VerticalAlignment="Stretch" />
                             </Grid>
 
-                            <Expander Margin="0,14,0,0" IsExpanded="False">
-                                <Expander.Header>
-                                    <TextBlock Text="客户端配置 JSON（点开看 / 复制）" FontSize="12"
-                                               Foreground="{StaticResource TextSoft}" />
-                                </Expander.Header>
-                                <StackPanel Margin="0,8,0,0">
-                                    <TextBlock Text="选「远程 / HTTP 类型的 MCP」，把 url 换成上面那行"
-                                               Style="{StaticResource Caption}" Margin="0,0,0,5" />
-                                    <TextBox x:Name="JsonBox" Style="{StaticResource CodeBox}" MinHeight="104"
-                                             MaxHeight="150" VerticalScrollBarVisibility="Auto" />
-                                    <Button Content="复制 JSON" Click="CopyJson_Click" HorizontalAlignment="Left"
-                                            Margin="0,8,0,0" />
+                            <Border Background="#F7F9FD" BorderBrush="{StaticResource Border}" BorderThickness="1"
+                                    CornerRadius="8" Padding="10,8,10,10" Margin="0,12,0,0">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="MCP 配置（整段复制，贴给豆包就能连）" FontSize="12.5"
+                                                       FontWeight="SemiBold" Foreground="{StaticResource Text}" />
+                                            <TextBlock Text="豆包的 MCP 设置里选「HTTP / 远程」，粘这段就行，不用手填地址和令牌"
+                                                       Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Button x:Name="CopyJsonBtn" Grid.Column="1" Content="复制 MCP 配置"
+                                                Click="CopyJson_Click" VerticalAlignment="Center" Margin="10,0,0,0"
+                                                Style="{StaticResource Primary}" FontSize="12" Padding="14,5" />
+                                    </Grid>
+                                    <TextBox x:Name="JsonBox" Style="{StaticResource CodeBox}" MinHeight="118"
+                                             MaxHeight="160" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0"
+                                             IsReadOnly="True" TextWrapping="NoWrap" />
+                                    <TextBlock Text="这里带的是第一把令牌；下面每把令牌右侧的「配置」按钮，复制的是那一把的版本。"
+                                               Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap" />
                                 </StackPanel>
-                            </Expander>
+                            </Border>
+
 
                             <TextBlock Text="访问令牌（可以加多个，给豆包 / Cherry Studio / 某台电脑各发一个；令牌只显示头尾，点「复制」拿全文）"
                                        Style="{StaticResource FieldLabel}" Margin="0,16,0,5" TextWrapping="Wrap" />
