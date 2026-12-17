@@ -241,21 +241,25 @@ public partial class AttendanceView : UserControl
         try
         {
             var rows = await HrProcessService.LedgerRowsAsync(_config, day, CancellationToken.None);
+            // 打了上班卡、还没打下班卡的：这一天还没走完，别显示成「出勤 0 / 正常」
+            bool InShift(HrProcessService.LedgerRow r) =>
+                r.On1 != "—" && r.Off1 == "—" && r.Off2 == "—" && r.Absent == 0 && r.Result != "C";
+
             LedgerGrid.ItemsSource = rows.Select(r => new LedgerVm
             {
                 EmpId = r.EmpId,
                 Name = r.Name,
                 Dept = r.Dept,
                 On1 = r.On1,
-                Off1 = r.Off1,
+                Off1 = InShift(r) ? "…" : r.Off1,
                 On2 = r.On2,
                 Off2 = r.Off2,
-                TotalText = r.Total > 0 ? (r.Total / 60d).ToString("0.00") : "—",
+                TotalText = InShift(r) ? "…" : r.Total > 0 ? (r.Total / 60d).ToString("0.00") : "—",
                 LateText = r.Late > 0 ? r.Late + "′" : "",
                 EarlyText = r.Early > 0 ? r.Early + "′" : "",
                 AbsentText = r.Absent > 0 ? r.Absent + "′" : "",
                 Result = r.Result,
-                ResultText = r.Result switch
+                ResultText = InShift(r) ? "在班" : r.Result switch
                 {
                     "C" => "缺勤",
                     "A" => "迟到",
@@ -279,8 +283,10 @@ public partial class AttendanceView : UserControl
             var absent = rows.Count(r => r.Result == "C");
             var dm = rows.Count(r => string.Equals(r.By, "dm", StringComparison.OrdinalIgnoreCase));
             var hours = rows.Sum(r => r.Total) / 60d;
-            PunchCountText.Text = $"{pick:MM-dd} 日账 {rows.Count:N0} 行 · 出勤 {hours:N1} h · 缺勤 {absent:N0} 行 · " +
-                                  $"本工具补 {dm:N0} 行 / HR 处理 {rows.Count - dm:N0} 行";
+            var onShift = rows.Count(InShift);
+            PunchCountText.Text = $"{pick:MM-dd} 日账 {rows.Count:N0} 行 · 已结出勤 {hours:N1} h" +
+                                  (onShift > 0 ? $" · 在班未下班 {onShift:N0} 人" : "") +
+                                  $" · 缺勤 {absent:N0} 行 · 本工具补 {dm:N0} 行 / HR 处理 {rows.Count - dm:N0} 行";
             if (rows.Count == 0)
                 PushStatus($"{pick:MM-dd} 日账是空的：HR 客户端「打卡记录日常处理」没跑，本工具会在 12:10 / 17:45 / 21:50 / 00:20 自动补");
             else
@@ -475,7 +481,9 @@ public partial class AttendanceView : UserControl
         try
         {
             var day = DateTime.Today.ToString("yyyyMMdd");
-            var plan = await HrProcessService.PreviewAsync(_config, day, includeExisting: true, CancellationToken.None);
+            // 今天要等 20:00 之后（白班下班）才判缺勤，白天弹这个窗只算已打的卡
+            var plan = await HrProcessService.PreviewAsync(_config, day, includeExisting: true, CancellationToken.None,
+                includeAbsent: true, finalize: HrProcessService.IsFinalized(day));
             _log?.Write("[处理] " + plan.Summary);
 
             var win = new HrProcessWindow(_config, plan, s => _log?.Write(s));

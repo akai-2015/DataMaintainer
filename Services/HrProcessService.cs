@@ -70,11 +70,18 @@ public static class HrProcessService
         public int Skipped => Rows.Count(x => x.Exists);
         public int Owned => Rows.Count(x => x.ExistingOwn);
         public int AbsentCount => Rows.Count(x => x.AbsentRow);
+        /// <summary>当天真打了卡的人数（不含补出来的缺勤行）。</summary>
+        public int PunchCount => Rows.Count(x => !x.AbsentRow);
+        /// <summary>台账里已有、且是 HR 自己处理的。</summary>
+        public int HrCount => Rows.Count(x => x.Exists && !x.ExistingOwn);
+        /// <summary>这一天是否已结账（结账后才判缺勤、补缺勤行）。</summary>
+        public bool Finalized { get; init; }
         public int Compared => Rows.Count(x => x.Exists && x.Diff != "");
         public string Summary => Error != ""
             ? Error
-            : $"{Rows.Count:N0} 人：打卡 {Rows.Count - AbsentCount:N0} 人（其中台账里没有 {ToWrite:N0} 条可补）" +
-              $"，补缺勤 {AbsentCount:N0} 行，本工具写过可重算 {Owned:N0} 行，HR 已处理 {Rows.Count(x => x.Exists && !x.ExistingOwn):N0} 行默认不动。";
+            : $"{PunchCount:N0} 人打卡（台账里没有 {ToWrite:N0} 条可补）" +
+              (Finalized ? $"，补缺勤 {AbsentCount:N0} 行" : "，还没结账不判缺勤") +
+              $"，台账里已有 {Skipped:N0} 行（本工具 {Owned:N0} / HR {HrCount:N0}）。";
     }
 
     public sealed class ApplyResult
@@ -144,6 +151,13 @@ public static class HrProcessService
     /// <summary>台账里的时刻是 HHMMSS 字符串（075700），显示成 07:57。</summary>
     private static string Clock(string raw) =>
         raw.Length >= 4 ? $"{raw[..2]}:{raw.Substring(2, 2)}" : (raw == "" ? "—" : raw);
+
+    /// <summary>这一天该不该结账：过去的日期已结，今天要等 20:00 之后（白班下班）才算缺勤。</summary>
+    public static bool IsFinalized(string day) =>
+        DateTime.TryParseExact(day, "yyyyMMdd", null,
+            System.Globalization.DateTimeStyles.None, out var d)
+            ? d.Date < DateTime.Today || (d.Date == DateTime.Today && DateTime.Now.Hour >= 20)
+            : true;
 
     public static async Task<Plan> PreviewAsync(
         AppConfig config, string day, bool includeExisting, CancellationToken ct,
@@ -231,6 +245,7 @@ public static class HrProcessService
             {
                 Day = day,
                 ClassName = classes.TryGetValue("1", out var c1) ? c1.Name : "",
+                Finalized = finalize,
                 Rows = list.OrderBy(r => r.DeptId).ThenBy(r => r.EmpId).ToList()
             };
         }

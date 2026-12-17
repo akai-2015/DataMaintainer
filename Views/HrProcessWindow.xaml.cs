@@ -37,14 +37,21 @@ public partial class HrProcessWindow : Window
             : plan.Day;
         SubText.Text = $"{day} · 班次：{plan.ClassName}";
 
-        PunchValue.Text = plan.Rows.Count.ToString("N0");
+        PunchValue.Text = plan.PunchCount.ToString("N0");
         TodoValue.Text = plan.ToWrite.ToString("N0");
         DoneValue.Text = plan.Skipped.ToString("N0");
+        PunchHint.Text = plan.Finalized ? "按打卡正本折" : "还没结账，只算已打的卡";
+        TodoHint.Text = plan.ToWrite == 0 ? "都已在台账里" : (plan.Finalized ? "这次可以补" : "打卡了但台账里没有");
+        DoneHint.Text = plan.Skipped == 0
+            ? "还没人进台账"
+            : $"本工具 {plan.Owned:N0} / HR {plan.HrCount:N0}" + (plan.HrCount > 0 ? "（HR 的不动）" : "（都能重算）");
 
         HowText.Text = plan.Error != ""
             ? plan.Error
-            : "规则按 HR 的口径来：打卡按顺序配成上/下班，每段封顶为段时长；整段没卡记缺勤；首卡晚于上班算迟到、末卡早于下班算早退。" +
-              " 右边「状态」如果是「HR 一致」说明和 HR 算的一样，显示「HR xx′」就是差几分钟（可以只看不写）。";
+            : (plan.Finalized
+                ? "规则按 HR 的口径来：打卡按顺序配成上/下班，每段封顶为段时长；整段没卡记缺勤；首卡晚于上班算迟到、末卡早于下班算早退。"
+                : $"这一天还没结账（今天要到 20:00 之后才算缺勤），现在只把已打的卡折出来：多数人只有上班卡，所以工时先显示 0、上下班显示「08:00-…」，下班打了卡再重算一次就有了。") +
+              " 右边「状态」：待补 = 台账里没有；本工具写过 = 早上写过、这次按现在的卡重算；HR xx′ = 和 HR 差几分钟（可以只看不写）。";
 
         var accent = (Brush)FindResource("Accent");
         var ok = (Brush)FindResource("Success");
@@ -54,19 +61,21 @@ public partial class HrProcessWindow : Window
         {
             var hrMin = int.TryParse(r.ExistingTotal, out var m) ? m : -1;
             var same = r.Exists && hrMin == r.Total;
+            // 只有上班卡、还没下班：显示「08:00-…」，别整列变成「—」让人以为没打卡
+            var pendingOut = !r.AbsentRow && r.On1 != "" && r.Off1 == "" && r.Off2 == "";
             return new RowVm
             {
                 EmpId = r.EmpId,
                 Name = r.Name,
                 DeptId = r.DeptId,
-                Span = r.Total == 0 ? "—" : r.Span,
-                Hours = (r.Total / 60d).ToString("0.00"),
+                Span = r.AbsentRow ? "—" : (pendingOut ? $"{Hm(r.On1)}-…" : r.Span),
+                Hours = pendingOut ? "…" : (r.Total / 60d).ToString("0.00"),
                 Late = r.Late > 0 ? r.Late + "′" : "",
                 Early = r.Early > 0 ? r.Early + "′" : "",
                 Flag = !r.Exists
                     ? (r.AbsentRow ? "补缺勤" : "待补")
                     : r.ExistingBy == "dm"
-                        ? "本工具写过"
+                        ? (pendingOut ? "本工具写过·未下班" : "本工具写过")
                         : same ? "HR 一致" : $"HR {hrMin}′",
                 FlagBrush = !r.Exists ? ok : r.ExistingBy == "dm" ? accent : same ? ok : warn
             };
@@ -81,6 +90,10 @@ public partial class HrProcessWindow : Window
             OverwriteCheck.IsEnabled = false;
         }
     }
+
+    /// <summary>台账时刻 HHMMSS → 07:48。</summary>
+    private static string Hm(string raw) =>
+        raw.Length >= 4 ? $"{raw[..2]}:{raw.Substring(2, 2)}" : raw;
 
     private async void Apply_Click(object sender, RoutedEventArgs e)
     {

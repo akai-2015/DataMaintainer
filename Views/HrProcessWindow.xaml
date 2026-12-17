@@ -42,7 +42,7 @@
                     <StackPanel>
                         <TextBlock Text="今天有打卡" Style="{StaticResource Caption}" />
                         <TextBlock x:Name="PunchValue" Text="—" Style="{StaticResource Metric}" Margin="0,4,0,0" />
-                        <TextBlock Text="按打卡正本折" Style="{StaticResource Caption}" />
+                        <TextBlock x:Name="PunchHint" Text="按打卡正本折" Style="{StaticResource Caption}" />
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource CardTight}" Margin="0,0,8,0">
@@ -50,14 +50,14 @@
                         <TextBlock Text="台账里还没有" Style="{StaticResource Caption}" />
                         <TextBlock x:Name="TodoValue" Text="—" Style="{StaticResource Metric}" Margin="0,4,0,0"
                                    Foreground="{StaticResource Accent}" />
-                        <TextBlock Text="这次可以补" Style="{StaticResource Caption}" />
+                        <TextBlock x:Name="TodoHint" Text="这次可以补" Style="{StaticResource Caption}" />
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource CardTight}" Margin="0">
                     <StackPanel>
-                        <TextBlock Text="HR 已处理" Style="{StaticResource Caption}" />
+                        <TextBlock Text="台账里已有" Style="{StaticResource Caption}" />
                         <TextBlock x:Name="DoneValue" Text="—" Style="{StaticResource Metric}" Margin="0,4,0,0" />
-                        <TextBlock Text="默认不动它们" Style="{StaticResource Caption}" />
+                        <TextBlock x:Name="DoneHint" Text="HR 处理的不动" Style="{StaticResource Caption}" />
                     </StackPanel>
                 </Border>
             </UniformGrid>

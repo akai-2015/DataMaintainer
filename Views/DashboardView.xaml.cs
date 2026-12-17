@@ -83,11 +83,15 @@ public partial class DashboardView : UserControl
             {
                 try
                 {
-                    var plan = await HrProcessService.PreviewAsync(_config, today, false, CancellationToken.None);
+                    // 今天没到 20:00 不判缺勤，否则中午一看全是「人还没进台账」
+                    var plan = await HrProcessService.PreviewAsync(_config, today, false, CancellationToken.None,
+                        includeAbsent: true, finalize: HrProcessService.IsFinalized(today));
                     var pending = plan.ToWrite;
                     var diff = plan.Compared;
                     LedgerValue.Text = pending.ToString("N0");
-                    LedgerHint.Text = pending == 0 ? "HR 台账已齐" : "人还没进 timer_list";
+                    LedgerHint.Text = pending == 0
+                        ? "HR 台账已齐"
+                        : (plan.Finalized ? "人还没进 timer_list" : "打卡了但台账里还没有（今天未结账，先不判缺勤）");
                     LedgerDot.Fill = (Brush)FindResource(pending == 0 ? "Success" : "Warn");
                     if (pending > 0)
                         todo.Add(new TodoItem("Warn", $"{pending} 人有打卡但没进 HR 日台账，点「处理」可以后台补上"));
