@@ -91,10 +91,14 @@ public static class HrProcessService
         public int Failed { get; init; }
         public string BackupFile { get; init; } = "";
         public string Error { get; init; } = "";
+        /// <summary>写进旧系统「处理请求日志」(timer_rec_process_log) 的批次流水号，0 = 没写。</summary>
+        public int LogId { get; init; }
         public string Summary => Error != ""
             ? Error
             : $"已写入 {Inserted:N0} 行" + (Updated > 0 ? $"、更新 {Updated:N0} 行" : "") +
-              (Failed > 0 ? $"、失败 {Failed:N0} 行" : "") + (BackupFile != "" ? $"；写入前的备份：{BackupFile}" : "");
+              (Failed > 0 ? $"、失败 {Failed:N0} 行" : "") +
+              (LogId > 0 ? $"；旧系统处理日志已登记 流水 {LogId}" : "") +
+              (BackupFile != "" ? $"；写入前的备份：{BackupFile}" : "");
     }
 
     // ---------- 试算 ----------
@@ -279,6 +283,9 @@ public static class HrProcessService
         var inserted = 0;
         var updated = 0;
         var failed = 0;
+        var logId = 0;
+        var done = new List<PlanRow>();
+        var started = DateTime.Now;
 
         try
         {
@@ -304,6 +311,7 @@ public static class HrProcessService
                 {
                     var affected = await UpsertAsync(conn, day, now, r, overwrite, ct);
                     if (affected == 1) { if (r.Exists) updated++; else inserted++; }
+                    if (affected == 1) done.Add(r);
                 }
                 catch
                 {
@@ -311,7 +319,22 @@ public static class HrProcessService
                 }
             }
 
-            return new ApplyResult { Inserted = inserted, Updated = updated, Failed = failed, BackupFile = backupFile };
+            // 旧客户端「打卡记录日常处理 → 处理请求日志」读的是 timer_rec_process_log，
+            // 只写 timer_list 不会在那儿留痕，所以这里补一条批次（HR 跑一次处理就写一条）。
+            if (done.Count > 0)
+            {
+                try
+                {
+                    var use = (int)Math.Round((DateTime.Now - started).TotalSeconds);
+                    logId = await WriteProcessLogAsync(conn, day, now, done, use, ct);
+                }
+                catch
+                {
+                    logId = 0;
+                }
+            }
+
+            return new ApplyResult { Inserted = inserted, Updated = updated, Failed = failed, BackupFile = backupFile, LogId = logId };
         }
         catch (Exception ex)
         {
@@ -333,6 +356,65 @@ public static class HrProcessService
         return await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>
+    /// 旧客户端「打卡记录日常处理」下方那张「处理请求日志」读的是 timer_rec_process_log：
+    /// HR 每跑一次处理写一条（rec_id 自增、state='C' 处理完毕、beg/end/process_date 是处理的日期区间、
+    /// use_time 是耗时秒数），明细人员写 timer_rec_process_emp。以前本工具只写 timer_list，
+    /// 所以旧系统日志里看不到今天有没有处理过 —— 这里按同一口径补一条批次。
+    /// 创建人用专用账号 'dm'（用户管理里叫「数据维护助手」），跟 HR 的 admin / 002 区分得开。
+    /// </summary>
+    private static async Task<int> WriteProcessLogAsync(
+        SqlConnection conn, string day, string createDate, IReadOnlyList<PlanRow> rows, int useSeconds, CancellationToken ct)
+    {
+        var now = DateTime.Now;
+        const string sql = """
+            if not exists(select 1 from mup_user where user_id = 'dm')
+              insert into mup_user (user_id, user_name, pwd, emp_id, unit_id, is_admin, state,
+                                    can_chg_pwd, ask_chg_pwd, frame_can_choose, frame_id, note_info, create_user_id)
+              values ('dm', N'数据维护助手', (select pwd from mup_user where user_id = '002'), '', '',
+                      'N', 'A', 'Y', 'N', 'Y', 'frame_hrm', N'数据维护助手自动补账', 'admin');
+
+            declare @rid int;
+            select @rid = isnull(max(rec_id), 0) + 1 from timer_rec_process_log;
+            insert into timer_rec_process_log
+                (rec_id, beg_date, end_date, company_id, dept_id, group_id, emp_id, source_id,
+                 create_date, create_time, create_user_id, process_date, process_time, use_time, state)
+            values (@rid, @day, @day, '', '', '', '', '',
+                 @cd, @ct, 'dm', @day, @pt, @use, 'C');
+            select @rid;
+            """;
+
+        int rid;
+        await using (var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 })
+        {
+            cmd.Parameters.AddWithValue("@day", day);
+            cmd.Parameters.AddWithValue("@cd", createDate);
+            cmd.Parameters.AddWithValue("@ct", now.ToString("HHmmss"));
+            cmd.Parameters.AddWithValue("@pt", DateTime.Now.ToString("HHmmss"));
+            cmd.Parameters.AddWithValue("@use", useSeconds < 0 ? 0 : useSeconds);
+            var o = await cmd.ExecuteScalarAsync(ct);
+            rid = o is null ? 0 : Convert.ToInt32(o);
+        }
+        if (rid <= 0) return 0;
+
+        // 批次的人员明细：分批拼 values，一批 200 个参数以内。
+        foreach (var chunk in rows.Chunk(200))
+        {
+            var ps = new List<string>();
+            await using var ec = new SqlCommand { Connection = conn, CommandTimeout = 60 };
+            for (var i = 0; i < chunk.Length; i++)
+            {
+                ps.Add($"(@e{i}, @rid)");
+                ec.Parameters.AddWithValue($"@e{i}", chunk[i].EmpId);
+            }
+            ec.Parameters.AddWithValue("@rid", rid);
+            ec.CommandText = $"insert into timer_rec_process_emp (emp_id, rec_id) values {string.Join(",", ps)}";
+            await ec.ExecuteNonQueryAsync(ct);
+        }
+
+        return rid;
+    }
+
     private static async Task<int> UpsertAsync(
         SqlConnection conn, string day, string createDate, PlanRow r, bool overwrite, CancellationToken ct)
     {
@@ -341,6 +423,8 @@ public static class HrProcessService
         // 列清单、取值口径都跟 HR 自己处理出来的一行一模一样（对照 20261214 的 auto 行），
         // 差别只有 create_user_id='dm'：旧客户端的日台帐/考勤档案/报表都按这些列显示，
         // 数值列留 NULL 会让「应出勤天数/实际出勤天数/计算结果」空着，看着像没数据。
+        // n1..n8 / s1 / note_info 是旧客户端「功能→日账记录脚本运行」算出来的（数值一..数值八），
+        // 更新时一律不动，否则每点一次「写入台账」就把脚本算好的结果清回 0。
         const string sql = """
             if exists(select 1 from timer_list where class_date=@d and emp_id=@emp)
             begin
@@ -350,8 +434,9 @@ public static class HrProcessService
                  total_minute=@total, on_late_minute=@late, off_early_minute=@early, absent_minute=@absent,
                  process_result=@pr, manual_result_id=@pr, manual_result_val=@mrv,
                  manual_result_id2='', manual_result_val2=0,
-                 note_info='', s1='',
-                 n1=0, n2=0, n3=0, n4=0, n5=0, n6=0, n7=0, n8=0,
+                 n1=isnull(n1,0), n2=isnull(n2,0), n3=isnull(n3,0), n4=isnull(n4,0),
+                 n5=isnull(n5,0), n6=isnull(n6,0), n7=isnull(n7,0), n8=isnull(n8,0),
+                 s1=isnull(s1,''), note_info=isnull(note_info,''),
                  adjust_flag=0, overtime_minute=0, factor_overtime_minute=0
                where class_date=@d and emp_id=@emp and (@over=1 or create_user_id='dm');
               select @@rowcount;
