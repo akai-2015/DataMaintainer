@@ -302,7 +302,7 @@
             <Border Grid.Column="2" Style="{StaticResource Card}">
                 <DockPanel>
                     <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
-                        <TextBlock Text="加班单 · 网页填报" Style="{StaticResource H2}" />
+                        <TextBlock Text="加班记录 · 网页填报" Style="{StaticResource H2}" />
                         <TextBlock Text="部门文员开账号登录" Style="{StaticResource Caption}" HorizontalAlignment="Right"
                                    VerticalAlignment="Center" />
                     </Grid>
@@ -327,7 +327,7 @@
                                                Foreground="{StaticResource Accent}" />
                                     <TextBlock TextWrapping="Wrap" FontSize="11.5" Margin="0,5,0,0"
                                                Foreground="{StaticResource Accent}"
-                                               Text="① 管理员登录后开「账号」，给每个部门文员建一个（文员只能填自己部门）→ ② 文员填单、存草稿或直接提交 → ③ 主管 / 管理员在「待审核」里通过或驳回 → ④ 通过的可以导出 CSV 交人事。" />
+                                               Text="① 管理员登录后开「账号」，给每个部门文员建一个（文员只能填自己部门）→ ② 文员录加班（一人一行：工号、日期、开始时间、小时数、类型、倍数，可粘贴名单批量录）→ ③ 主管 / 管理员在「待审核」里按行通过或驳回 → ④ 通过的可导出 CSV 交人事对账。" />
                                 </StackPanel>
                             </Border>
 
@@ -340,7 +340,7 @@
 
                             <TextBlock Text="数据放哪" Style="{StaticResource FieldLabel}" Margin="0,14,0,5" />
                             <TextBlock x:Name="OtDbText" Style="{StaticResource Caption}" TextWrapping="Wrap"
-                                       Text="默认用考勤那个 SQL Server，建 dm_ot_user / dm_ot_form / dm_ot_item 三张表，不动 HR 自己的表。" />
+                                       Text="默认用考勤那个 SQL Server，建 dm_ot（一人一行）/ dm_ot_type / dm_ot_user 三张表，不动 HR 自己的表。" />
 
                             <TextBlock Text="权限模型" Style="{StaticResource FieldLabel}" Margin="0,14,0,5" />
                             <TextBlock TextWrapping="Wrap" Style="{StaticResource Caption}"

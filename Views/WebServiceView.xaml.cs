@@ -105,18 +105,19 @@ public partial class WebServiceView : UserControl
         }
 
         OtDbText.Text = string.IsNullOrWhiteSpace(_config.Web.OvertimeConnectionString)
-            ? "当前用考勤那个 SQL Server；表名 dm_ot_user / dm_ot_form / dm_ot_item，不动 HR 自己的表。"
+            ? "当前用考勤那个 SQL Server；表名 dm_ot（一人一行）/ dm_ot_type / dm_ot_user，不动 HR 自己的表。"
             : "当前用「设置 → 接口与网页」里单独指定的库。";
 
         try
         {
             var admin = new OvertimeService.OtUser { Login = "ui", Role = "admin" };
-            var forms = await OvertimeService.FormsAsync(cs, admin, "all", CancellationToken.None, 500);
+            var rows = await OvertimeService.RowsAsync(cs, admin, "all", null, null, null, null,
+                CancellationToken.None, 5000);
             var month = DateTime.Today.ToString("yyyyMM");
-            var cur = forms.Where(f => f.OtDate.StartsWith(month)).ToList();
+            var cur = rows.Where(r => r.OtDate.StartsWith(month)).ToList();
             OtValue.Text = cur.Count.ToString("N0");
-            var pending = forms.Count(f => f.Status == "submitted");
-            OtHint.Text = pending > 0 ? $"待审核 {pending} 张" : "暂无待审";
+            var pending = rows.Count(r => r.Status == "submitted");
+            OtHint.Text = pending > 0 ? $"待审核 {pending} 条" : "暂无待审";
         }
         catch (Exception ex)
         {

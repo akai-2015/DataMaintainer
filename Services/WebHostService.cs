@@ -420,12 +420,16 @@ public sealed class WebHostService
                 var otCs = ResolveOtCs(config);
                 if (string.IsNullOrWhiteSpace(otCs)) return "没配置加班单用的库。";
                 var admin = new OvertimeService.OtUser { Login = "mcp", Role = "admin" };
-                var forms = await OvertimeService.FormsAsync(otCs, admin, A("status", "all"), ct, 50);
-                if (forms.Count == 0) return "还没有加班单。";
-                var sb = new StringBuilder($"最近 {forms.Count} 张：\n");
-                foreach (var f in forms)
-                    sb.AppendLine($"{f.Code} {f.DeptName} {f.Applicant} {f.OtDate} {f.StartTime}-{f.EndTime} " +
-                                  $"{f.Hours:0.##}h {f.Items.Count}人 {OvertimeService.StatusText(f.Status)}");
+                var rows = await OvertimeService.RowsAsync(otCs, admin, A("status", "all"),
+                    A("from_day"), A("to_day"), A("dept_id"), A("keyword"), ct, 100);
+                if (rows.Count == 0) return "没有符合条件的加班记录。";
+                var types = await OvertimeService.TypesAsync(otCs, ct);
+                var sb = new StringBuilder($"最近 {rows.Count} 条加班记录（一人一行）：\n");
+                foreach (var r in rows)
+                    sb.AppendLine($"{OvertimeService.PrettyDate(r.OtDate)} {OvertimeService.PrettyTime(r.BegTime)} " +
+                                  $"{r.EmpName} {r.EmpId} {r.DeptName} {r.Hours:0.##}h " +
+                                  $"{OvertimeService.TypeText(r.OtType, types)}×{r.Factor:0.##} " +
+                                  $"{OvertimeService.StatusText(r.Status)}");
                 return sb.ToString().TrimEnd();
             }
 
@@ -434,13 +438,14 @@ public sealed class WebHostService
                 var otCs = ResolveOtCs(config);
                 if (string.IsNullOrWhiteSpace(otCs)) return "没配置加班单用的库。";
                 var admin = new OvertimeService.OtUser { Login = "mcp", Role = "admin" };
-                var forms = await OvertimeService.FormsAsync(otCs, admin, "all", ct, 500);
+                var rows = await OvertimeService.RowsAsync(otCs, admin, "all", null, null, null, null, ct, 5000);
                 var month = DateTime.Today.ToString("yyyyMM");
-                var cur = forms.Where(f => f.OtDate.StartsWith(month)).ToList();
-                return $"本月 {cur.Count} 张，待审 {cur.Count(f => f.Status == "submitted")} 张，" +
-                       $"已通过 {cur.Count(f => f.Status == "approved")} 张，" +
-                       $"合计 {cur.Where(f => f.Status == "approved").Sum(f => f.Hours):0.##} 小时；" +
-                       $"全部待审 {forms.Count(f => f.Status == "submitted")} 张";
+                var cur = rows.Where(r => r.OtDate.StartsWith(month)).ToList();
+                return $"本月 {cur.Count} 条（{cur.Select(r => r.EmpId).Distinct().Count()} 人），" +
+                       $"待审 {cur.Count(r => r.Status == "submitted")} 条，" +
+                       $"已通过 {cur.Count(r => r.Status == "approved")} 条，" +
+                       $"合计 {cur.Where(r => r.Status == "approved").Sum(r => r.Hours):0.##} 小时；" +
+                       $"全部待审 {rows.Count(r => r.Status == "submitted")} 条";
             }
 
             default:
@@ -513,41 +518,39 @@ public sealed class WebHostService
             return Results.Json(list.Select(e => new { id = e.EmpId, name = e.Name, dept = e.Dept }));
         });
 
-        app.MapGet("/ot/api/forms", async (HttpContext ctx) =>
+        app.MapGet("/ot/api/types", async (HttpContext ctx) =>
+        {
+            if (CurrentUser(ctx) is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var list = await OvertimeService.TypesAsync(cs, CancellationToken.None);
+            return Results.Json(list.Select(t => new { id = t.Id, name = t.Name, factor = t.Factor }));
+        });
+
+        app.MapGet("/ot/api/rows", async (HttpContext ctx) =>
         {
             var user = CurrentUser(ctx);
             if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
             var cs = ResolveOtCs(Config!);
-            var status = ctx.Request.Query["status"].ToString();
-            var forms = await OvertimeService.FormsAsync(cs, user, status, CancellationToken.None);
-            return Results.Json(forms.Select(f => new
+            var q = ctx.Request.Query;
+            var rows = await OvertimeService.RowsAsync(cs, user, q["status"].ToString(),
+                q["from"].ToString(), q["to"].ToString(), q["dept"].ToString(), q["kw"].ToString(),
+                CancellationToken.None);
+            var types = await OvertimeService.TypesAsync(cs, CancellationToken.None);
+            return Results.Json(rows.Select(r => new
             {
-                f.Id, f.Code, f.DeptId, f.DeptName, f.Applicant, f.OtDate, f.StartTime, f.EndTime, f.Hours,
-                f.OtType, typeText = OvertimeService.TypeText(f.OtType), f.Meal,
-                f.Reason, f.Status, statusText = OvertimeService.StatusText(f.Status), f.CreatedBy,
-                createdAt = f.CreatedAt.ToString("MM-dd HH:mm"), f.ReviewedBy, f.ReviewNote,
-                items = f.Items.Select(i => new { i.EmpId, i.EmpName, i.Hours, i.Note })
+                r.Id, r.EmpId, r.EmpName, r.DeptId, r.DeptName, r.OtDate, r.BegTime, r.Hours,
+                r.OtType, typeText = OvertimeService.TypeText(r.OtType, types), r.Factor, r.Note,
+                r.ApproveEmp, r.Status, statusText = OvertimeService.StatusText(r.Status),
+                r.CreatedBy, createdAt = r.CreatedAt.ToString("MM-dd HH:mm"), r.ReviewedBy, r.ReviewNote
             }));
         });
 
-        app.MapPost("/ot/api/forms", async (HttpContext ctx) =>
+        app.MapPost("/ot/api/rows", async (HttpContext ctx) =>
         {
             var user = CurrentUser(ctx);
             if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
             var cs = ResolveOtCs(Config!);
             var b = await ReadJsonAsync(ctx);
-            var items = new List<OvertimeService.ItemRow>();
-            if (b["items"] is JsonArray arr)
-            {
-                foreach (var it in arr.OfType<JsonObject>())
-                    items.Add(new OvertimeService.ItemRow
-                    {
-                        EmpId = it["empId"]?.ToString() ?? "",
-                        EmpName = it["empName"]?.ToString() ?? "",
-                        Hours = double.TryParse(it["hours"]?.ToString(), out var hh) ? hh : 0,
-                        Note = it["note"]?.ToString() ?? ""
-                    });
-            }
 
             var deptId = user.CanReview ? (b["deptId"]?.ToString() ?? user.DeptId) : user.DeptId;
             var deptName = user.CanReview ? (b["deptName"]?.ToString() ?? user.DeptName) : user.DeptName;
@@ -557,23 +560,70 @@ public sealed class WebHostService
                 deptName = depts.FirstOrDefault(d => d.DeptId == deptId).DeptName ?? "";
             }
 
-            var err = await OvertimeService.SaveFormAsync(cs, user,
+            var err = await OvertimeService.SaveRowAsync(cs, user,
                 int.TryParse(b["id"]?.ToString(), out var id) ? id : 0,
+                b["empId"]?.ToString() ?? "",
+                b["empName"]?.ToString() ?? "",
                 deptId, deptName,
-                b["applicant"]?.ToString() ?? user.DisplayName,
                 b["otDate"]?.ToString() ?? "",
-                b["startTime"]?.ToString() ?? "",
-                b["endTime"]?.ToString() ?? "",
+                b["begTime"]?.ToString() ?? "",
                 double.TryParse(b["hours"]?.ToString(), out var hrs) ? hrs : 0,
-                b["otType"]?.ToString() ?? "workday",
-                double.TryParse(b["meal"]?.ToString(), out var meal) ? meal : 0,
-                b["reason"]?.ToString() ?? "",
-                items, CancellationToken.None);
+                b["otType"]?.ToString() ?? "A",
+                double.TryParse(b["factor"]?.ToString(), out var f) ? f : 1,
+                b["note"]?.ToString() ?? "",
+                CancellationToken.None);
 
             return Results.Json(err == "" ? new { ok = true } : new { error = err });
         });
 
-        app.MapPost("/ot/api/forms/{id:int}/{action}", async (HttpContext ctx, int id, string action) =>
+        // 批量：一天一段，多人多行
+        app.MapPost("/ot/api/rows/batch", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var b = await ReadJsonAsync(ctx);
+
+            var deptId = user.CanReview ? (b["deptId"]?.ToString() ?? user.DeptId) : user.DeptId;
+            var deptName = b["deptName"]?.ToString() ?? user.DeptName;
+            if (string.IsNullOrWhiteSpace(deptName))
+            {
+                var depts = await OvertimeService.DeptsAsync(cs, CancellationToken.None);
+                deptName = depts.FirstOrDefault(d => d.DeptId == deptId).DeptName ?? "";
+            }
+
+            var people = new List<(string, string, double)>();
+            if (b["items"] is JsonArray arr)
+                foreach (var it in arr.OfType<JsonObject>())
+                    people.Add((it["empId"]?.ToString() ?? "", it["empName"]?.ToString() ?? "",
+                        double.TryParse(it["hours"]?.ToString(), out var h) ? h : 0));
+
+            var (added, skipped) = await OvertimeService.SaveBatchAsync(cs, user, deptId, deptName,
+                b["otDate"]?.ToString() ?? "", b["begTime"]?.ToString() ?? "18:00",
+                b["otType"]?.ToString() ?? "A",
+                double.TryParse(b["factor"]?.ToString(), out var bf) ? bf : 1,
+                double.TryParse(b["hours"]?.ToString(), out var bh) ? bh : 0,
+                b["note"]?.ToString() ?? "", people, CancellationToken.None);
+
+            return Results.Json(new { ok = true, added, skipped });
+        });
+
+        // 勾选多条一起提交
+        app.MapPost("/ot/api/rows/submit-batch", async (HttpContext ctx) =>
+        {
+            var user = CurrentUser(ctx);
+            if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
+            var cs = ResolveOtCs(Config!);
+            var b = await ReadJsonAsync(ctx);
+            var ids = new List<int>();
+            if (b["ids"] is JsonArray arr)
+                foreach (var it in arr)
+                    if (int.TryParse(it?.ToString(), out var v)) ids.Add(v);
+            var n = await OvertimeService.SubmitManyAsync(cs, user, ids, CancellationToken.None);
+            return Results.Json(new { ok = true, submitted = n });
+        });
+
+        app.MapPost("/ot/api/rows/{id:int}/{action}", async (HttpContext ctx, int id, string action) =>
         {
             var user = CurrentUser(ctx);
             if (user is null) return Results.Json(new { error = "未登录" }, statusCode: 401);
@@ -584,15 +634,17 @@ public sealed class WebHostService
             return Results.Json(err == "" ? new { ok = true } : new { error = err });
         });
 
-        app.MapGet("/ot/api/forms/{id:int}.csv", async (HttpContext ctx, int id) =>
+        // 按当前筛选导出（对账用）
+        app.MapGet("/ot/api/rows.csv", async (HttpContext ctx) =>
         {
             var user = CurrentUser(ctx);
             if (user is null) return Results.StatusCode(401);
             var cs = ResolveOtCs(Config!);
-            var csv = await OvertimeService.CsvAsync(cs, id, CancellationToken.None);
-            if (csv == "") return Results.NotFound();
+            var q = ctx.Request.Query;
+            var csv = await OvertimeService.ExportCsvAsync(cs, user, q["status"].ToString(),
+                q["from"].ToString(), q["to"].ToString(), q["dept"].ToString(), CancellationToken.None);
             return Results.File(new UTF8Encoding(true).GetBytes(csv), "text/csv; charset=utf-8",
-                $"加班单_{id}_{DateTime.Now:yyyyMMdd}.csv");
+                $"加班记录_{DateTime.Now:yyyyMMdd}.csv");
         });
 
         app.MapGet("/ot/api/users", async (HttpContext ctx) =>

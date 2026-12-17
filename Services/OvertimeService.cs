@@ -5,8 +5,10 @@ using Microsoft.Data.SqlClient;
 namespace DataMaintainer.Services;
 
 /// <summary>
-/// 加班单服务：各部门文员在网页上写单，主管/管理员审核。
-/// 建三张自己名下的表（dm_ot_user / dm_ot_form / dm_ot_item），不碰 HR 的任何表。
+/// 加班单服务。2026-12 起按厂里老 HR（timer_overtime）的口径重做：
+/// **一人一行**，字段是「工号 / 部门 / 加班日期 / 开始时间 / 小时 / 类型 A·B·C / 倍数 / 备注 / 审批人 / 状态」，
+/// 不再有「一张单 + 一堆明细」两层。老系统那套没有结束时间、没有写死倍率、也没有单号，这里照它来。
+/// 表：dm_ot（加班行）、dm_ot_type（加班类型字典）、dm_ot_user（网页账号）。HR 自己的表一张都不碰。
 /// </summary>
 public static class OvertimeService
 {
@@ -25,36 +27,39 @@ public static class OvertimeService
         public bool IsAdmin => Role == "admin";
     }
 
-    public sealed class FormRow
+    /// <summary>一条加班记录 = 一个人某天某段时间的加班（对应旧库 timer_overtime 一行）。</summary>
+    public sealed class OtRow
     {
         public int Id { get; set; }
-        public string Code { get; set; } = "";
+        public string EmpId { get; set; } = "";
+        public string EmpName { get; set; } = "";
         public string DeptId { get; set; } = "";
         public string DeptName { get; set; } = "";
-        public string Applicant { get; set; } = "";
+        /// <summary>加班日期 yyyymmdd</summary>
         public string OtDate { get; set; } = "";
-        public string StartTime { get; set; } = "";
-        public string EndTime { get; set; } = "";
+        /// <summary>开始时间 hhmmss（旧库同格式，180000 = 18:00）</summary>
+        public string BegTime { get; set; } = "";
+        /// <summary>加班小时数（旧库就存小时，不靠起止相减）</summary>
         public double Hours { get; set; }
-        /// <summary>workday / restday / holiday</summary>
-        public string OtType { get; set; } = "workday";
-        /// <summary>餐补金额（0 = 不申请）</summary>
-        public double Meal { get; set; }
-        public string Reason { get; set; } = "";
-        public string Status { get; set; } = "";
+        /// <summary>加班类型 A / B / C，可多选逗号分隔（旧库存过 "C,B"）</summary>
+        public string OtType { get; set; } = "A";
+        /// <summary>折算倍数（旧库行上单独存 factor，不按类型写死）</summary>
+        public double Factor { get; set; } = 1;
+        public string Note { get; set; } = "";
+        /// <summary>审批人（旧库 agree_emp_id）</summary>
+        public string ApproveEmp { get; set; } = "";
+        public string Status { get; set; } = "draft";
         public string CreatedBy { get; set; } = "";
         public DateTime CreatedAt { get; set; }
         public string ReviewedBy { get; set; } = "";
         public string ReviewNote { get; set; } = "";
-        public List<ItemRow> Items { get; set; } = new();
     }
 
-    public sealed class ItemRow
+    public sealed class OtTypeRow
     {
-        public string EmpId { get; set; } = "";
-        public string EmpName { get; set; } = "";
-        public double Hours { get; set; }
-        public string Note { get; set; } = "";
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public double Factor { get; set; }
     }
 
     public static string StatusText(string s) => s switch
@@ -66,7 +71,15 @@ public static class OvertimeService
         _ => s
     };
 
-    // ---------- 建表 ----------
+    /// <summary>旧库 benefit_state 的写法：B = 已确认。导出/回填时用。</summary>
+    public static string LegacyState(string status) => status switch
+    {
+        "approved" => "B",
+        "rejected" => "R",
+        _ => ""
+    };
+
+    // ---------- 建表 / 迁移 ----------
 
     public static async Task EnsureSchemaAsync(string cs, CancellationToken ct)
     {
@@ -87,19 +100,39 @@ public static class OvertimeService
             if not exists (select 1 from sys.indexes where name='ux_dm_ot_user_login')
             create unique index ux_dm_ot_user_login on dm_ot_user(login);
 
-            if object_id('dm_ot_form') is null
-            create table dm_ot_form(
+            -- 加班类型字典：A 业务紧张 / B 平时加班 / C 周末加班（老系统的三个）
+            if object_id('dm_ot_type') is null
+            create table dm_ot_type(
+              overtime_type_id varchar(4) not null primary key,
+              name nvarchar(30) not null default '',
+              factor decimal(5,2) not null default 1,
+              sort_no int not null default 0
+            );
+            if not exists (select 1 from dm_ot_type)
+            insert into dm_ot_type(overtime_type_id,name,factor,sort_no) values
+              ('A',N'业务紧张',1.00,1),
+              ('B',N'平时加班',1.50,2),
+              ('C',N'周末加班',2.00,3);
+
+            -- 一人一行，照 timer_overtime 的字段
+            if object_id('dm_ot') is null
+            create table dm_ot(
               id int identity(1,1) primary key,
-              code varchar(30) not null default '',
+              emp_id varchar(20) not null default '',
+              emp_name nvarchar(50) not null default '',
               dept_id varchar(20) not null default '',
               dept_name nvarchar(60) not null default '',
-              applicant nvarchar(50) not null default '',
               ot_date char(8) not null default '',
-              start_time char(5) not null default '',
-              end_time char(5) not null default '',
+              beg_time char(6) not null default '',
               hours decimal(6,2) not null default 0,
-              reason nvarchar(500) not null default '',
+              ot_type varchar(16) not null default 'A',
+              factor decimal(5,2) not null default 1,
+              rest_minutes decimal(6,2) not null default 0,
+              benefit_fee decimal(8,2) not null default 0,
+              note nvarchar(240) not null default '',
+              approve_emp varchar(50) not null default '',
               status varchar(12) not null default 'draft',
+              src_code varchar(40) not null default '',
               created_by varchar(50) not null default '',
               created_at datetime not null default getdate(),
               submitted_at datetime null,
@@ -107,29 +140,18 @@ public static class OvertimeService
               reviewed_at datetime null,
               review_note nvarchar(300) not null default ''
             );
-            if object_id('dm_ot_item') is null
-            create table dm_ot_item(
-              id int identity(1,1) primary key,
-              form_id int not null,
-              emp_id varchar(20) not null default '',
-              emp_name nvarchar(50) not null default '',
-              hours decimal(6,2) not null default 0,
-              note nvarchar(200) not null default ''
-            );
-            if not exists (select 1 from sys.indexes where name='ix_dm_ot_item_form')
-            create index ix_dm_ot_item_form on dm_ot_item(form_id);
-
-            -- 2.0 补字段：加班类型（workday 工作日 / restday 休息日 / holiday 节假日）、餐补金额
-            if col_length('dm_ot_form','ot_type') is null
-            alter table dm_ot_form add ot_type varchar(12) not null default 'workday';
-            if col_length('dm_ot_form','meal') is null
-            alter table dm_ot_form add meal decimal(8,2) not null default 0;
+            if not exists (select 1 from sys.indexes where name='ix_dm_ot_emp_day')
+            create index ix_dm_ot_emp_day on dm_ot(emp_id, ot_date);
+            if not exists (select 1 from sys.indexes where name='ix_dm_ot_status')
+            create index ix_dm_ot_status on dm_ot(status);
             """;
 
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
         await cmd.ExecuteNonQueryAsync(ct);
+
+        await MigrateOldFormsAsync(conn, ct);
 
         // 没有任何账号就种一个管理员：admin / admin123，第一次登录后请改
         await using var chk = new SqlCommand("select count(*) from dm_ot_user", conn);
@@ -143,6 +165,43 @@ public static class OvertimeService
             ins.Parameters.AddWithValue("@s", salt);
             await ins.ExecuteNonQueryAsync(ct);
         }
+    }
+
+    /// <summary>
+    /// 2.2.x 的「申请单 + 明细」老结构 → 一人一行。
+    /// 只在 dm_ot 还是空的时候跑一次；原来的 dm_ot_form / dm_ot_item 不删，留着能对账。
+    /// </summary>
+    private static async Task MigrateOldFormsAsync(SqlConnection conn, CancellationToken ct)
+    {
+        await using var chk = new SqlCommand(
+            "select case when object_id('dm_ot_form') is null then 0 else 1 end, " +
+            "case when object_id('dm_ot_item') is null then 0 else 1 end, (select count(*) from dm_ot)", conn);
+        await using var r = await chk.ExecuteReaderAsync(ct);
+        if (!await r.ReadAsync(ct)) return;
+        var hasForm = r.GetInt32(0) == 1;
+        var hasItem = r.GetInt32(1) == 1;
+        var n = r.GetInt32(2);
+        await r.CloseAsync();
+        if (!hasForm || !hasItem || n > 0) return;
+
+        const string sql = """
+            insert into dm_ot(emp_id,emp_name,dept_id,dept_name,ot_date,beg_time,hours,ot_type,factor,note,
+                              approve_emp,status,src_code,created_by,created_at,submitted_at,reviewed_by,reviewed_at,review_note)
+            select i.emp_id, i.emp_name, f.dept_id, f.dept_name, f.ot_date,
+                   case when len(f.start_time)=5 then replace(f.start_time,':','')+'00'
+                        when len(f.start_time)=8 then replace(f.start_time,':','')
+                        else '' end,
+                   case when i.hours>0 then i.hours else f.hours end,
+                   case f.ot_type when 'restday' then 'C' when 'holiday' then 'A' else 'B' end,
+                   case f.ot_type when 'restday' then 2.00 when 'holiday' then 3.00 else 1.50 end,
+                   case when f.reason='' then i.note else f.reason end,
+                   f.reviewed_by, f.status, f.code, f.created_by, f.created_at,
+                   f.submitted_at, f.reviewed_by, f.reviewed_at, f.review_note
+            from dm_ot_form f join dm_ot_item i on i.form_id=f.id
+            where isnull(i.emp_id,'')<>'';
+            """;
+        await using var mig = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+        await mig.ExecuteNonQueryAsync(ct);
     }
 
     // ---------- 口令 ----------
@@ -261,7 +320,7 @@ public static class OvertimeService
         return "";
     }
 
-    // ---------- 员工 / 部门 ----------
+    // ---------- 员工 / 部门 / 类型 ----------
 
     public static async Task<List<(string DeptId, string DeptName)>> DeptsAsync(string cs, CancellationToken ct)
     {
@@ -299,160 +358,253 @@ public static class OvertimeService
         return list;
     }
 
-    // ---------- 单据 ----------
+    public static async Task<List<OtTypeRow>> TypesAsync(string cs, CancellationToken ct)
+    {
+        var list = new List<OtTypeRow>();
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand(
+            "select overtime_type_id, name, factor from dm_ot_type order by sort_no, overtime_type_id", conn);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+            list.Add(new OtTypeRow
+            {
+                Id = r.IsDBNull(0) ? "" : r.GetString(0).Trim(),
+                Name = r.IsDBNull(1) ? "" : r.GetString(1),
+                Factor = r.IsDBNull(2) ? 1 : Convert.ToDouble(r.GetValue(2))
+            });
+        return list;
+    }
 
-    public static async Task<List<FormRow>> FormsAsync(
-        string cs, OtUser user, string? status, CancellationToken ct, int take = 200)
+    /// <summary>A/B/C → 显示名，多选（"C,B"）也能拼出来。</summary>
+    public static string TypeText(string code, List<OtTypeRow>? types = null)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return "";
+        var parts = code.Split(new[] { ',', '/', '、' }, StringSplitOptions.RemoveEmptyEntries);
+        return string.Join("+", parts.Select(p =>
+        {
+            var t = types?.FirstOrDefault(x => string.Equals(x.Id, p.Trim(), StringComparison.OrdinalIgnoreCase));
+            return t is null ? p.Trim() : t.Name;
+        }));
+    }
+
+    // ---------- 加班行 ----------
+
+    public static async Task<List<OtRow>> RowsAsync(
+        string cs, OtUser user, string? status, string? fromDay, string? toDay, string? deptId, string? keyword,
+        CancellationToken ct, int take = 500)
     {
         var where = new List<string>();
+        fromDay = NormalizeDate(fromDay ?? "");
+        toDay = NormalizeDate(toDay ?? "");
         if (!user.CanReview) where.Add("created_by = @me");
         if (!string.IsNullOrWhiteSpace(status) && status != "all") where.Add("status = @st");
-        var sql = "select top " + take +
-                  " id, code, dept_id, dept_name, applicant, ot_date, start_time, end_time, hours, reason, status," +
-                  " created_by, created_at, reviewed_by, review_note, ot_type, meal" +
-                  " from dm_ot_form" +
-                  (where.Count > 0 ? " where " + string.Join(" and ", where) : "") +
-                  " order by id desc";
+        if (fromDay.Length == 8) where.Add("ot_date >= @fd");
+        if (toDay.Length == 8) where.Add("ot_date <= @td");
+        if (!string.IsNullOrWhiteSpace(deptId)) where.Add("dept_id = @dp");
+        if (!string.IsNullOrWhiteSpace(keyword)) where.Add("(emp_id like @kw or emp_name like @kw or note like @kw)");
 
-        var list = new List<FormRow>();
+        var sql = "select top " + take +
+                  " id, emp_id, emp_name, dept_id, dept_name, ot_date, beg_time, hours, ot_type, factor, note," +
+                  " approve_emp, status, created_by, created_at, reviewed_by, review_note" +
+                  " from dm_ot" +
+                  (where.Count > 0 ? " where " + string.Join(" and ", where) : "") +
+                  " order by ot_date desc, beg_time desc, id desc";
+
+        var list = new List<OtRow>();
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
         if (where.Contains("created_by = @me")) cmd.Parameters.AddWithValue("@me", user.Login);
         if (where.Contains("status = @st")) cmd.Parameters.AddWithValue("@st", status);
+        if (where.Contains("ot_date >= @fd")) cmd.Parameters.AddWithValue("@fd", fromDay);
+        if (where.Contains("ot_date <= @td")) cmd.Parameters.AddWithValue("@td", toDay);
+        if (where.Contains("dept_id = @dp")) cmd.Parameters.AddWithValue("@dp", deptId);
+        if (where.Contains("(emp_id like @kw or emp_name like @kw or note like @kw)"))
+            cmd.Parameters.AddWithValue("@kw", "%" + keyword!.Trim() + "%");
         await using var r = await cmd.ExecuteReaderAsync(ct);
-        while (await r.ReadAsync(ct))
-            list.Add(ReadForm(r));
-        await r.CloseAsync();
-
-        if (list.Count == 0) return list;
-        var ids = string.Join(",", list.Select(x => x.Id));
-        await using var icmd = new SqlCommand(
-            $"select form_id, emp_id, emp_name, hours, note from dm_ot_item where form_id in ({ids}) order by id", conn);
-        await using var ir = await icmd.ExecuteReaderAsync(ct);
-        var map = list.ToDictionary(x => x.Id);
-        while (await ir.ReadAsync(ct))
-        {
-            var fid = ir.GetInt32(0);
-            if (!map.TryGetValue(fid, out var form)) continue;
-            form.Items.Add(new ItemRow
-            {
-                EmpId = ir.IsDBNull(1) ? "" : ir.GetString(1).Trim(),
-                EmpName = ir.IsDBNull(2) ? "" : ir.GetString(2),
-                Hours = ir.IsDBNull(3) ? 0 : Convert.ToDouble(ir.GetValue(3)),
-                Note = ir.IsDBNull(4) ? "" : ir.GetString(4)
-            });
-        }
+        while (await r.ReadAsync(ct)) list.Add(ReadRow(r));
         return list;
     }
 
-    private static FormRow ReadForm(SqlDataReader r) => new()
+    private static OtRow ReadRow(SqlDataReader r) => new()
     {
         Id = r.GetInt32(0),
-        Code = r.IsDBNull(1) ? "" : r.GetString(1).Trim(),
-        DeptId = r.IsDBNull(2) ? "" : r.GetString(2).Trim(),
-        DeptName = r.IsDBNull(3) ? "" : r.GetString(3),
-        Applicant = r.IsDBNull(4) ? "" : r.GetString(4),
+        EmpId = r.IsDBNull(1) ? "" : r.GetString(1).Trim(),
+        EmpName = r.IsDBNull(2) ? "" : r.GetString(2),
+        DeptId = r.IsDBNull(3) ? "" : r.GetString(3).Trim(),
+        DeptName = r.IsDBNull(4) ? "" : r.GetString(4),
         OtDate = r.IsDBNull(5) ? "" : r.GetString(5).Trim(),
-        StartTime = r.IsDBNull(6) ? "" : r.GetString(6).Trim(),
-        EndTime = r.IsDBNull(7) ? "" : r.GetString(7).Trim(),
-        Hours = r.IsDBNull(8) ? 0 : Convert.ToDouble(r.GetValue(8)),
-        Reason = r.IsDBNull(9) ? "" : r.GetString(9),
-        Status = r.IsDBNull(10) ? "" : r.GetString(10).Trim(),
-        CreatedBy = r.IsDBNull(11) ? "" : r.GetString(11).Trim(),
-        CreatedAt = r.IsDBNull(12) ? DateTime.MinValue : r.GetDateTime(12),
-        ReviewedBy = r.IsDBNull(13) ? "" : r.GetString(13),
-        ReviewNote = r.IsDBNull(14) ? "" : r.GetString(14),
-        OtType = r.IsDBNull(15) ? "workday" : r.GetString(15).Trim(),
-        Meal = r.IsDBNull(16) ? 0 : Convert.ToDouble(r.GetValue(16))
+        BegTime = r.IsDBNull(6) ? "" : r.GetString(6).Trim(),
+        Hours = r.IsDBNull(7) ? 0 : Convert.ToDouble(r.GetValue(7)),
+        OtType = r.IsDBNull(8) ? "" : r.GetString(8).Trim(),
+        Factor = r.IsDBNull(9) ? 1 : Convert.ToDouble(r.GetValue(9)),
+        Note = r.IsDBNull(10) ? "" : r.GetString(10),
+        ApproveEmp = r.IsDBNull(11) ? "" : r.GetString(11).Trim(),
+        Status = r.IsDBNull(12) ? "" : r.GetString(12).Trim(),
+        CreatedBy = r.IsDBNull(13) ? "" : r.GetString(13).Trim(),
+        CreatedAt = r.IsDBNull(14) ? DateTime.MinValue : r.GetDateTime(14),
+        ReviewedBy = r.IsDBNull(15) ? "" : r.GetString(15),
+        ReviewNote = r.IsDBNull(16) ? "" : r.GetString(16)
     };
 
-    public static string TypeText(string s) => s switch
+    /// <summary>把 "18:00" / "1800" / "180000" 统一成旧库的 hhmmss。</summary>
+    public static string NormalizeTime(string t)
     {
-        "workday" => "工作日",
-        "restday" => "休息日",
-        "holiday" => "节假日",
-        _ => s
-    };
+        var s = (t ?? "").Trim().Replace(":", "").Replace("：", "");
+        if (s.Length == 4) s += "00";
+        if (s.Length != 6 || !s.All(char.IsDigit)) return "";
+        var hh = int.Parse(s[..2]);
+        var mm = int.Parse(s.Substring(2, 2));
+        var ss = int.Parse(s.Substring(4, 2));
+        if (hh > 23 || mm > 59 || ss > 59) return "";
+        return s;
+    }
 
-    /// <summary>存草稿（新建或改自己的草稿）。返回空串=成功，否则是错误说明。</summary>
-    public static async Task<string> SaveFormAsync(
-        string cs, OtUser user, int id, string deptId, string deptName, string applicant, string otDate,
-        string startTime, string endTime, double hours, string otType, double meal, string reason,
-        List<ItemRow> items, CancellationToken ct)
+    /// <summary>把 "2026-12-15" / "2026/12/15" / "20261215" 统一成旧库的 yyyymmdd。</summary>
+    public static string NormalizeDate(string d)
     {
-        if (string.IsNullOrWhiteSpace(applicant)) return "申请人不能为空";
-        if (otDate.Length != 8) return "加班日期不对";
+        var s = (d ?? "").Trim().Replace("-", "").Replace("/", "").Replace(".", "").Replace("年", "").Replace("月", "").Replace("日", "");
+        return s.Length == 8 && s.All(char.IsDigit) ? s : "";
+    }
+
+    public static string PrettyTime(string legacy) =>
+        legacy is { Length: >= 4 } ? legacy[..2] + ":" + legacy.Substring(2, 2) : legacy;
+
+    /// <summary>新建或改一条（草稿才能改）。返回空串=成功。</summary>
+    public static async Task<string> SaveRowAsync(
+        string cs, OtUser user, int id, string empId, string empName, string deptId, string deptName,
+        string otDate, string begTime, double hours, string otType, double factor, string note,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(empId)) return "请先选员工（工号不能为空）";
+        otDate = NormalizeDate(otDate);
+        if (otDate == "") return "加班日期不对";
         if (hours <= 0) return "加班时长要大于 0";
-        if (otType is not ("workday" or "restday" or "holiday")) otType = "workday";
-        if (meal < 0) meal = 0;
+        if (hours > 24) return "一天加班不会超过 24 小时，请检查";
+        var bt = NormalizeTime(begTime);
+        if (bt == "") return "开始时间不对（例：18:00）";
+        if (factor < 0 || factor > 5) return "倍数填 0~5 之间";
+        otType = string.IsNullOrWhiteSpace(otType) ? "A" : otType.Trim().ToUpperInvariant();
 
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
 
         if (id > 0)
         {
-            await using var own = new SqlCommand(
-                "select status, created_by from dm_ot_form where id=@id", conn);
+            await using var own = new SqlCommand("select status, created_by from dm_ot where id=@id", conn);
             own.Parameters.AddWithValue("@id", id);
             await using var rr = await own.ExecuteReaderAsync(ct);
-            if (!await rr.ReadAsync(ct)) return "单据不存在";
+            if (!await rr.ReadAsync(ct)) return "这条记录不存在";
             var st = rr.IsDBNull(0) ? "" : rr.GetString(0).Trim();
             var by = rr.IsDBNull(1) ? "" : rr.GetString(1).Trim();
             await rr.CloseAsync();
-            if (st != "draft") return "已提交的单子不能再改";
+            if (st != "draft") return "已提交的记录不能再改";
             if (!user.CanReview && !string.Equals(by, user.Login, StringComparison.OrdinalIgnoreCase))
-                return "只能改自己写的单子";
+                return "只能改自己填的";
 
             await using var upd = new SqlCommand(
-                "update dm_ot_form set dept_id=@di, dept_name=@dn, applicant=@ap, ot_date=@d, start_time=@s, " +
-                "end_time=@e, hours=@h, ot_type=@t, meal=@m, reason=@r where id=@id", conn);
-            BindForm(upd, deptId, deptName, applicant, otDate, startTime, endTime, hours, otType, meal, reason);
+                "update dm_ot set emp_id=@e, emp_name=@n, dept_id=@di, dept_name=@dn, ot_date=@d, beg_time=@b," +
+                " hours=@h, ot_type=@t, factor=@f, note=@r where id=@id", conn);
+            BindRow(upd, empId, empName, deptId, deptName, otDate, bt, hours, otType, factor, note);
             upd.Parameters.AddWithValue("@id", id);
             await upd.ExecuteNonQueryAsync(ct);
-
-            await using var del = new SqlCommand("delete from dm_ot_item where form_id=@id", conn);
-            del.Parameters.AddWithValue("@id", id);
-            await del.ExecuteNonQueryAsync(ct);
-        }
-        else
-        {
-            await using var ins = new SqlCommand(
-                "insert into dm_ot_form(code,dept_id,dept_name,applicant,ot_date,start_time,end_time,hours,ot_type,meal,reason,status,created_by) " +
-                "output inserted.id values(@code,@di,@dn,@ap,@d,@s,@e,@h,@t,@m,@r,'draft',@by)", conn);
-            BindForm(ins, deptId, deptName, applicant, otDate, startTime, endTime, hours, otType, meal, reason);
-            ins.Parameters.AddWithValue("@code", $"JB{DateTime.Now:yyyyMMddHHmmss}");
-            ins.Parameters.AddWithValue("@by", user.Login);
-            id = Convert.ToInt32(await ins.ExecuteScalarAsync(ct));
+            return "";
         }
 
-        foreach (var it in items.Where(x => !string.IsNullOrWhiteSpace(x.EmpId)))
+        // 同一人同一天同一开始时间只允许一条，免得重复录
+        await using (var dup = new SqlCommand(
+            "select count(*) from dm_ot where emp_id=@e and ot_date=@d and beg_time=@b", conn))
         {
-            await using var ii = new SqlCommand(
-                "insert into dm_ot_item(form_id,emp_id,emp_name,hours,note) values(@f,@e,@n,@h,@m)", conn);
-            ii.Parameters.AddWithValue("@f", id);
-            ii.Parameters.AddWithValue("@e", it.EmpId);
-            ii.Parameters.AddWithValue("@n", it.EmpName);
-            ii.Parameters.AddWithValue("@h", it.Hours <= 0 ? hours : it.Hours);
-            ii.Parameters.AddWithValue("@m", it.Note);
-            await ii.ExecuteNonQueryAsync(ct);
+            dup.Parameters.AddWithValue("@e", empId.Trim());
+            dup.Parameters.AddWithValue("@d", otDate);
+            dup.Parameters.AddWithValue("@b", bt);
+            if (Convert.ToInt32(await dup.ExecuteScalarAsync(ct)) > 0)
+                return $"{empName} {PrettyDate(otDate)} {PrettyTime(bt)} 已经有一条了";
         }
+
+        await using var ins = new SqlCommand(
+            "insert into dm_ot(emp_id,emp_name,dept_id,dept_name,ot_date,beg_time,hours,ot_type,factor,note,status,created_by)" +
+            " values(@e,@n,@di,@dn,@d,@b,@h,@t,@f,@r,'draft',@by)", conn);
+        BindRow(ins, empId, empName, deptId, deptName, otDate, bt, hours, otType, factor, note);
+        ins.Parameters.AddWithValue("@by", user.Login);
+        await ins.ExecuteNonQueryAsync(ct);
         return "";
     }
 
-    private static void BindForm(SqlCommand cmd, string deptId, string deptName, string applicant,
-        string otDate, string startTime, string endTime, double hours, string otType, double meal, string reason)
+    /// <summary>批量录：一次给一天，多人多行。返回 (进库行数, 跳过说明)。</summary>
+    public static async Task<(int Added, string Skipped)> SaveBatchAsync(
+        string cs, OtUser user, string deptId, string deptName, string otDate, string begTime,
+        string otType, double factor, double defaultHours, string note,
+        List<(string EmpId, string EmpName, double Hours)> rows, CancellationToken ct)
     {
-        cmd.Parameters.AddWithValue("@di", deptId);
-        cmd.Parameters.AddWithValue("@dn", deptName);
-        cmd.Parameters.AddWithValue("@ap", applicant);
+        otDate = NormalizeDate(otDate);
+        if (otDate == "") return (0, "加班日期不对");
+        var bt = NormalizeTime(begTime);
+        if (bt == "") return (0, "开始时间不对");
+        if (rows.Count == 0) return (0, "没有可录的人");
+
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+
+        var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var ex = new SqlCommand("select emp_id from dm_ot where ot_date=@d and beg_time=@b", conn))
+        {
+            ex.Parameters.AddWithValue("@d", otDate);
+            ex.Parameters.AddWithValue("@b", bt);
+            await using var rr = await ex.ExecuteReaderAsync(ct);
+            while (await rr.ReadAsync(ct)) have.Add(rr.GetString(0).Trim());
+        }
+
+        var added = 0;
+        var dup = 0;
+        foreach (var it in rows.Where(x => !string.IsNullOrWhiteSpace(x.EmpId)))
+        {
+            if (!have.Add(it.EmpId.Trim())) { dup++; continue; }
+            var hrs = it.Hours > 0 ? it.Hours : defaultHours;
+            if (hrs <= 0) continue;
+            await using var ins = new SqlCommand(
+                "insert into dm_ot(emp_id,emp_name,dept_id,dept_name,ot_date,beg_time,hours,ot_type,factor,note,status,created_by)" +
+                " values(@e,@n,@di,@dn,@d,@b,@h,@t,@f,@r,'draft',@by)", conn);
+            BindRow(ins, it.EmpId, it.EmpName, deptId, deptName, otDate, bt, hrs, otType, factor, note);
+            ins.Parameters.AddWithValue("@by", user.Login);
+            await ins.ExecuteNonQueryAsync(ct);
+            added++;
+        }
+        return (added, dup > 0 ? $"跳过 {dup} 人（同一天同一开始时间已有记录）" : "");
+    }
+
+    private static void BindRow(SqlCommand cmd, string empId, string empName, string deptId, string deptName,
+        string otDate, string begTime, double hours, string otType, double factor, string note)
+    {
+        cmd.Parameters.AddWithValue("@e", empId.Trim());
+        cmd.Parameters.AddWithValue("@n", empName ?? "");
+        cmd.Parameters.AddWithValue("@di", deptId ?? "");
+        cmd.Parameters.AddWithValue("@dn", deptName ?? "");
         cmd.Parameters.AddWithValue("@d", otDate);
-        cmd.Parameters.AddWithValue("@s", startTime);
-        cmd.Parameters.AddWithValue("@e", endTime);
+        cmd.Parameters.AddWithValue("@b", begTime);
         cmd.Parameters.AddWithValue("@h", (decimal)Math.Round(hours, 2));
         cmd.Parameters.AddWithValue("@t", otType);
-        cmd.Parameters.AddWithValue("@m", (decimal)Math.Round(meal, 2));
-        cmd.Parameters.AddWithValue("@r", reason);
+        cmd.Parameters.AddWithValue("@f", (decimal)Math.Round(factor, 2));
+        cmd.Parameters.AddWithValue("@r", note ?? "");
+    }
+
+    public static string PrettyDate(string d) =>
+        d is { Length: 8 } ? $"{d[..4]}-{d.Substring(4, 2)}-{d.Substring(6, 2)}" : d;
+
+    /// <summary>勾选多条一起提交（批量录完 30 个人不用点 30 下）。返回提交了几条。</summary>
+    public static async Task<int> SubmitManyAsync(string cs, OtUser user, IEnumerable<int> ids, CancellationToken ct)
+    {
+        var list = ids.Distinct().Where(x => x > 0).Take(500).ToList();
+        if (list.Count == 0) return 0;
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand(
+            "update dm_ot set status='submitted', submitted_at=getdate() " +
+            "where status='draft' and id in (" + string.Join(",", list) + ")" +
+            (user.CanReview ? "" : " and created_by=@me"), conn);
+        if (!user.CanReview) cmd.Parameters.AddWithValue("@me", user.Login);
+        return await cmd.ExecuteNonQueryAsync(ct);
     }
 
     public static async Task<string> SetStatusAsync(
@@ -460,25 +612,36 @@ public static class OvertimeService
     {
         await using var conn = new SqlConnection(cs);
         await conn.OpenAsync(ct);
-        await using var own = new SqlCommand("select status, created_by from dm_ot_form where id=@id", conn);
+        await using var own = new SqlCommand("select status, created_by from dm_ot where id=@id", conn);
         own.Parameters.AddWithValue("@id", id);
         await using var rr = await own.ExecuteReaderAsync(ct);
-        if (!await rr.ReadAsync(ct)) return "单据不存在";
+        if (!await rr.ReadAsync(ct)) return "这条记录不存在";
         var st = rr.IsDBNull(0) ? "" : rr.GetString(0).Trim();
         var by = rr.IsDBNull(1) ? "" : rr.GetString(1).Trim();
         await rr.CloseAsync();
+
+        var reviewer = user.DisplayName == "" ? user.Login : user.DisplayName;
 
         switch (action)
         {
             case "submit":
                 if (st != "draft") return "只有草稿能提交";
                 if (!string.Equals(by, user.Login, StringComparison.OrdinalIgnoreCase) && !user.CanReview)
-                    return "只能提交自己的单子";
+                    return "只能提交自己填的";
                 await using (var c = new SqlCommand(
-                    "update dm_ot_form set status='submitted', submitted_at=getdate(), code=case when code='' then @code else code end where id=@id", conn))
+                    "update dm_ot set status='submitted', submitted_at=getdate() where id=@id", conn))
                 {
                     c.Parameters.AddWithValue("@id", id);
-                    c.Parameters.AddWithValue("@code", $"JB{DateTime.Now:yyyyMMddHHmmss}");
+                    await c.ExecuteNonQueryAsync(ct);
+                }
+                return "";
+
+            case "submit_all":
+                // 把某个筛选条件下的草稿一起提交（列表页「全部提交」用）
+                await using (var c = new SqlCommand(
+                    "update dm_ot set status='submitted', submitted_at=getdate() where status='draft' and created_by=@me", conn))
+                {
+                    c.Parameters.AddWithValue("@me", user.Login);
                     await c.ExecuteNonQueryAsync(ct);
                 }
                 return "";
@@ -486,13 +649,14 @@ public static class OvertimeService
             case "approve":
             case "reject":
                 if (!user.CanReview) return "没有审核权限";
-                if (st != "submitted") return "只有待审核的单子能审";
+                if (st != "submitted") return "只有待审核的记录能审";
                 await using (var c = new SqlCommand(
-                    "update dm_ot_form set status=@st, reviewed_by=@by, reviewed_at=getdate(), review_note=@n where id=@id", conn))
+                    "update dm_ot set status=@st, approve_emp=@ae, reviewed_by=@by, reviewed_at=getdate(), review_note=@n where id=@id", conn))
                 {
                     c.Parameters.AddWithValue("@id", id);
                     c.Parameters.AddWithValue("@st", action == "approve" ? "approved" : "rejected");
-                    c.Parameters.AddWithValue("@by", user.DisplayName == "" ? user.Login : user.DisplayName);
+                    c.Parameters.AddWithValue("@ae", reviewer);
+                    c.Parameters.AddWithValue("@by", reviewer);
                     c.Parameters.AddWithValue("@n", note);
                     await c.ExecuteNonQueryAsync(ct);
                 }
@@ -501,8 +665,8 @@ public static class OvertimeService
             case "delete":
                 if (st != "draft" && !user.IsAdmin) return "只有草稿能删（管理员除外）";
                 if (!user.CanReview && !string.Equals(by, user.Login, StringComparison.OrdinalIgnoreCase))
-                    return "只能删自己的单子";
-                await using (var c = new SqlCommand("delete from dm_ot_item where form_id=@id; delete from dm_ot_form where id=@id", conn))
+                    return "只能删自己填的";
+                await using (var c = new SqlCommand("delete from dm_ot where id=@id", conn))
                 {
                     c.Parameters.AddWithValue("@id", id);
                     await c.ExecuteNonQueryAsync(ct);
@@ -514,47 +678,23 @@ public static class OvertimeService
         }
     }
 
-    /// <summary>单张加班单导出 CSV（给财务/HR 存档）。</summary>
-    public static async Task<string> CsvAsync(string cs, int id, CancellationToken ct)
+    /// <summary>
+    /// 按当前筛选导出 CSV。列头直接照旧系统，方便财务/HR 拿去对账或回填 timer_overtime：
+    /// 工号,姓名,部门,加班日期,开始时间,小时,加班类型,倍数,状态,审批人,备注,录入人,录入时间
+    /// </summary>
+    public static async Task<string> ExportCsvAsync(
+        string cs, OtUser user, string? status, string? fromDay, string? toDay, string? deptId, CancellationToken ct)
     {
-        await using var conn = new SqlConnection(cs);
-        await conn.OpenAsync(ct);
-        await using var cmd = new SqlCommand(
-            "select code, dept_name, applicant, ot_date, start_time, end_time, hours, reason, status, created_by, created_at, " +
-            "reviewed_by, review_note, ot_type, meal from dm_ot_form where id=@id", conn);
-        cmd.Parameters.AddWithValue("@id", id);
-        await using var r = await cmd.ExecuteReaderAsync(ct);
-        if (!await r.ReadAsync(ct)) return "";
-
+        var types = await TypesAsync(cs, ct);
+        var rows = await RowsAsync(cs, user, status, fromDay, toDay, deptId, null, ct, 5000);
         var sb = new StringBuilder();
-        sb.AppendLine("加班单号," + Csv(r.IsDBNull(0) ? "" : r.GetString(0)));
-        sb.AppendLine("部门," + Csv(r.IsDBNull(1) ? "" : r.GetString(1)));
-        sb.AppendLine("申请人," + Csv(r.IsDBNull(2) ? "" : r.GetString(2)));
-        sb.AppendLine("加班日期," + Csv(r.IsDBNull(3) ? "" : r.GetString(3)));
-        sb.AppendLine("起止," + Csv((r.IsDBNull(4) ? "" : r.GetString(4)) + "-" + (r.IsDBNull(5) ? "" : r.GetString(5))));
-        sb.AppendLine("时长(小时)," + (r.IsDBNull(6) ? "0" : Convert.ToString(r.GetValue(6))));
-        sb.AppendLine("加班类型," + TypeText(r.IsDBNull(13) ? "workday" : r.GetString(13).Trim()));
-        sb.AppendLine("餐补(元)," + (r.IsDBNull(14) ? "0" : Convert.ToString(r.GetValue(14))));
-        sb.AppendLine("事由," + Csv(r.IsDBNull(7) ? "" : r.GetString(7)));
-        sb.AppendLine("状态," + StatusText(r.IsDBNull(8) ? "" : r.GetString(8).Trim()));
-        sb.AppendLine("填报人," + Csv(r.IsDBNull(9) ? "" : r.GetString(9)));
-        sb.AppendLine("审核人," + Csv(r.IsDBNull(11) ? "" : r.GetString(11)));
-        sb.AppendLine("审核备注," + Csv(r.IsDBNull(12) ? "" : r.GetString(12)));
-        sb.AppendLine();
-        sb.AppendLine("工号,姓名,时长(小时),备注");
-        await r.CloseAsync();
-
-        await using var icmd = new SqlCommand(
-            "select emp_id, emp_name, hours, note from dm_ot_item where form_id=@id order by id", conn);
-        icmd.Parameters.AddWithValue("@id", id);
-        await using var ir = await icmd.ExecuteReaderAsync(ct);
-        while (await ir.ReadAsync(ct))
+        sb.AppendLine("工号,姓名,部门,加班日期,开始时间,小时,加班类型,倍数,状态,审批人,备注,录入人,录入时间");
+        foreach (var r in rows)
             sb.AppendLine(string.Join(",",
-                Csv(ir.IsDBNull(0) ? "" : ir.GetString(0).Trim()),
-                Csv(ir.IsDBNull(1) ? "" : ir.GetString(1)),
-                ir.IsDBNull(2) ? "0" : Convert.ToString(ir.GetValue(2)),
-                Csv(ir.IsDBNull(3) ? "" : ir.GetString(3))));
-
+                Csv(r.EmpId), Csv(r.EmpName), Csv(r.DeptName), PrettyDate(r.OtDate), PrettyTime(r.BegTime),
+                r.Hours.ToString("0.##"), Csv(TypeText(r.OtType, types)), r.Factor.ToString("0.##"),
+                Csv(StatusText(r.Status)), Csv(r.ApproveEmp), Csv(r.Note), Csv(r.CreatedBy),
+                r.CreatedAt == DateTime.MinValue ? "" : r.CreatedAt.ToString("yyyy-MM-dd HH:mm")));
         return sb.ToString();
     }
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>加班单 · 填报与审核</title>
+<title>加班记录 · 填报与审核</title>
 <style>
   :root{
     --bg:#f4f6fa; --card:#fff; --line:#e6ebf2; --text:#1b2534; --soft:#5c6b7f; --muted:#8a97a8;
@@ -27,35 +27,34 @@
   .btn.ghost{color:var(--soft)}
   .btn.sm{height:28px;padding:0 10px;font-size:12.5px;border-radius:8px}
   .btn.danger{color:var(--danger);border-color:#f3c9c5}
-  .tag{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;line-height:20px}
+  .tag{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;line-height:20px;white-space:nowrap}
   .tag.draft{background:#eef1f6;color:var(--soft)}
   .tag.submitted{background:var(--warn-soft);color:var(--warn)}
   .tag.approved{background:var(--ok-soft);color:var(--ok)}
   .tag.rejected{background:var(--danger-soft);color:var(--danger)}
-  .wrap{max-width:1180px;margin:0 auto;padding:18px 20px 60px}
-  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;row-gap:10px;margin-bottom:16px}
-  .head-text{min-width:0}
-  .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#3f8cff,#6aa7ff);
+  .card{background:var(--card);border:1px solid rgba(230,235,242,.9);border-radius:var(--radius);
+    box-shadow:var(--shadow);padding:16px;transition:box-shadow .18s}
+  .card:hover{box-shadow:0 1px 2px rgba(20,35,60,.06),0 12px 30px rgba(20,35,60,.08)}
+  .logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#3f8cff,#7fb6ff);
     color:#fff;display:grid;place-items:center;font-weight:700;box-shadow:var(--shadow)}
-  h1{font-size:16px;margin:0}
-  .sub{color:var(--muted);font-size:12.5px}
-  .who{margin-left:auto;color:var(--soft);font-size:12.5px;display:flex;align-items:center;gap:10px;
-    flex-wrap:wrap;justify-content:flex-end}
-  .card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px}
-  .tabs{display:inline-flex;background:#fff;border:1px solid var(--line);border-radius:12px;padding:3px;gap:2px}
-  .tabs button{padding:6px 14px;border-radius:9px;color:var(--soft);font-size:13px}
-  .tabs button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .hint{color:var(--muted);font-size:12px}
+  .err{color:var(--danger);font-size:12.5px;min-height:18px}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th,td{padding:10px 8px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
   th{color:var(--muted);font-weight:500;font-size:12.5px}
   tbody tr:hover{background:#fafcff}
-  td.wrap-cell{white-space:normal;max-width:220px;color:var(--soft)}
-  .empty{padding:36px;text-align:center;color:var(--muted)}
-  .toolbar{display:flex;align-items:center;gap:10px;margin:14px 0 10px}
-  .mask{position:fixed;inset:0;background:rgba(18,28,45,.38);display:none;place-items:center;padding:20px;z-index:50}
+  td.wrap-cell{white-space:normal;max-width:200px;color:var(--soft)}
+  thead th{position:sticky;top:0;background:#fff;z-index:2;box-shadow:inset 0 -1px 0 var(--line)}
+  .tscroll{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;border-radius:12px}
+  #rowTable{min-width:1120px}
+  #userTable{min-width:600px}
+  .empty{padding:36px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px;background:#fbfdff}
+  .mask{position:fixed;inset:0;background:rgba(18,28,45,.38);display:none;place-items:center;padding:20px;z-index:50;
+    backdrop-filter:saturate(1.1) blur(2px);animation:fade .16s ease-out}
   .mask.on{display:grid}
-  .modal{background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(15,30,55,.24);width:min(880px,96vw);
-    max-height:90vh;overflow:auto}
+  .modal{background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(15,30,55,.24);width:min(760px,96vw);
+    max-height:90vh;overflow:auto;animation:pop .18s cubic-bezier(.2,.8,.3,1)}
+  .modal.wide{width:min(880px,96vw)}
   .modal h2{margin:0;font-size:15px}
   .modal-head{display:flex;align-items:center;padding:16px 18px;border-bottom:1px solid var(--line)}
   .modal-head .x{margin-left:auto;color:var(--muted);font-size:18px;line-height:1}
@@ -64,58 +63,30 @@
   .grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
   .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
   label.f{display:grid;gap:5px;font-size:12.5px;color:var(--soft)}
-  .hint{color:var(--muted);font-size:12px}
-  .items{border:1px solid var(--line);border-radius:12px;overflow:hidden}
-  .items .row{display:grid;grid-template-columns:1.6fr .8fr 1.4fr 52px;gap:8px;align-items:center;
-    padding:8px 10px;border-bottom:1px solid var(--line)}
-  .items .row:last-child{border-bottom:0}
-  .items .head{background:#f8fafd;color:var(--muted);font-size:12px}
-  .batch{background:#f8fafd;border:1px solid var(--line);border-radius:12px;padding:9px 10px;margin-bottom:8px}
-  .batch-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .batch-row .hint{font-size:11.5px;margin-left:2px}
-  #pasteBox{margin-top:9px}
-  #pasteBox textarea{font-family:Consolas,"Microsoft YaHei",monospace;font-size:12.5px}
   .login{min-height:100vh;display:grid;place-items:center}
   .login .card{width:min(380px,92vw);padding:26px}
   .login h1{font-size:18px;margin:10px 0 4px}
-  .err{color:var(--danger);font-size:12.5px;min-height:18px}
   .toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);background:#1b2534;color:#fff;
     padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:99}
   .toast.on{opacity:1;bottom:38px}
   .stat{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px}
-  .stat .box{flex:1 1 150px;background:#fff;border-radius:12px;padding:12px 14px;box-shadow:var(--shadow)}
+  .stat .box{flex:1 1 150px;background:#fff;border-radius:12px;padding:12px 14px;box-shadow:var(--shadow);
+    position:relative;overflow:hidden;border:1px solid rgba(230,235,242,.9);transition:.18s}
+  .stat .box::after{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);opacity:.85}
+  .stat .box:hover{transform:translateY(-2px);box-shadow:0 1px 2px rgba(20,35,60,.06),0 14px 32px rgba(20,35,60,.10)}
   .stat .k{color:var(--muted);font-size:12px}
   .stat .v{font-size:20px;font-weight:600;margin-top:2px}
-
-  /* ---- 视觉打磨：背景、卡片、焦点、动效 ---- */
   body{background:
     radial-gradient(1200px 500px at 12% -10%, #e9f1ff 0%, rgba(233,241,255,0) 60%),
     radial-gradient(900px 460px at 92% 0%, #eef8f3 0%, rgba(238,248,243,0) 55%),
     var(--bg);
-    background-attachment:fixed; -webkit-font-smoothing:antialiased}
-  .card{background:var(--card);border:1px solid rgba(230,235,242,.9);border-radius:var(--radius);
-    box-shadow:var(--shadow);padding:16px;transition:box-shadow .18s}
-  .card:hover{box-shadow:0 1px 2px rgba(20,35,60,.06),0 12px 30px rgba(20,35,60,.08)}
-  .stat .box{position:relative;overflow:hidden;border:1px solid rgba(230,235,242,.9);transition:.18s}
-  .stat .box::after{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);opacity:.85}
-  .stat .box:hover{transform:translateY(-2px);box-shadow:0 1px 2px rgba(20,35,60,.06),0 14px 32px rgba(20,35,60,.10)}
-  .stat .box .v{letter-spacing:.2px}
-  .btn:focus-visible,.tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .tscroll{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
-  thead th{position:sticky;top:0;background:#fff;z-index:2;box-shadow:inset 0 -1px 0 var(--line)}
-  .panel-head{display:flex;align-items:center;gap:10px;padding:2px 2px 12px}
-  #formTable{min-width:1000px}
-  #userTable{min-width:600px}
-  .empty{border:1px dashed var(--line);border-radius:12px;background:#fbfdff}
-  .toolbar .btn.primary{background:linear-gradient(180deg,#4f96ff,#3f8cff)}
-  .logo{background:linear-gradient(135deg,#3f8cff,#7fb6ff)}
-  .mask{backdrop-filter:saturate(1.1) blur(2px);animation:fade .16s ease-out}
-  .modal{animation:pop .18s cubic-bezier(.2,.8,.3,1)}
-  input,select,textarea{transition:border-color .15s,box-shadow .15s}
+    background-attachment:fixed;-webkit-font-smoothing:antialiased}
+  .btn:focus-visible,.tabs button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .panel-head{display:flex;align-items:center;gap:10px;padding:2px 2px 12px;flex-wrap:wrap}
   @keyframes fade{from{opacity:0}to{opacity:1}}
   @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
 
-  /* ---- 左侧菜单栏 + 主区 ---- */
+  /* ---- 左侧菜单栏 ---- */
   #appView{display:none}
   #appView.on{display:flex}
   .shell{display:flex;min-height:100vh;align-items:stretch}
@@ -138,12 +109,17 @@
   .side nav button i:empty{display:none}
   .side .side-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
   .side .side-foot .who2{margin-bottom:8px;line-height:1.5;word-break:break-all}
-  .main{flex:1;min-width:0;padding:18px 20px 60px;max-width:1180px}
+  .main{flex:1;min-width:0;padding:18px 20px 60px;max-width:1280px}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;row-gap:10px;margin-bottom:16px}
+  .head-text{min-width:0}
+  h1{font-size:16px;margin:0}
+  .sub{color:var(--muted);font-size:12.5px}
+  .tools{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  .tools input,.tools select{width:auto}
   @media (max-width:860px){
     #appView.on{display:block}
     .shell{display:block}
-    .side{width:auto;flex:none;height:auto;position:static;border-right:0;border-bottom:1px solid var(--line);
-      padding:12px}
+    .side{width:auto;flex:none;height:auto;position:static;border-right:0;border-bottom:1px solid var(--line);padding:12px}
     .side .brand{padding-bottom:10px}
     .side nav{flex-direction:row;overflow-x:auto;gap:6px}
     .side nav button{flex:0 0 auto;height:34px;padding:0 12px}
@@ -152,21 +128,16 @@
     .side .side-foot .who2{margin:0;flex:1}
     .main{padding:12px 12px 40px}
   }
-
   @media (max-width:720px){
-    .wrap{padding:12px 12px 40px}
-    header{gap:10px}
     .stat .box{flex:1 1 44%}
     .stat .v{font-size:18px}
     .grid2,.grid3{grid-template-columns:1fr}
-    .toolbar{flex-wrap:wrap}
+    .tools{width:100%;justify-content:flex-start}
+    .tools input,.tools select{flex:1 1 120px}
     table{font-size:12.5px}
     th,td{padding:8px 6px}
-    .col-fill,.col-dept{display:none}
-    .tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
-    .tscroll table{min-width:620px}
+    #rowTable{min-width:860px}
     .modal{width:100%;max-height:92vh;border-radius:14px}
-    .items .row{grid-template-columns:1.3fr .7fr 1fr 38px;gap:6px;padding:7px 8px}
   }
 </style>
 </head>
@@ -174,8 +145,8 @@
 <div id="loginView" class="login" style="display:none">
   <div class="card">
     <div class="logo">加</div>
-    <h1>加班单填报</h1>
-    <div class="sub">各部门文员登录后填单，主管/管理员在这里审核</div>
+    <h1>加班记录填报</h1>
+    <div class="sub">一人一行：谁、哪天、几点开始、加了几小时、什么类型</div>
     <div style="display:grid;gap:10px;margin-top:18px">
       <label class="f">账号<input id="lgLogin" autocomplete="username" placeholder="工号或账号"></label>
       <label class="f">密码<input id="lgPwd" type="password" autocomplete="current-password" placeholder="密码"></label>
@@ -187,14 +158,13 @@
 </div>
 
 <div id="appView" class="shell">
-  <!-- 左侧菜单栏 -->
   <aside class="side">
     <div class="brand">
       <div class="logo">加</div>
-      <div><b>加班单</b><div class="hint">填报 · 审核 · 导出</div></div>
+      <div><b>加班记录</b><div class="hint">一人一行 · 对账口径</div></div>
     </div>
     <nav id="tabs">
-      <button data-tab="mine" class="on"><span>📝</span>我的加班单</button>
+      <button data-tab="mine" class="on"><span>📝</span>加班记录</button>
       <button data-tab="review" id="tabReview"><span>🕒</span>待审核<i id="reviewBadge"></i></button>
       <button data-tab="users" id="tabUsers" style="display:none"><span>👥</span>账号</button>
     </nav>
@@ -207,47 +177,62 @@
   <main class="main">
     <header>
       <div class="head-text">
-        <h1 id="pageTitle">我的加班单</h1>
-        <div class="sub" id="pageSub">填报 · 提交 · 审核 · 导出，一单到底</div>
+        <h1 id="pageTitle">加班记录</h1>
+        <div class="sub" id="pageSub">字段跟老 HR 的 timer_overtime 对齐，导出的 CSV 能直接对账</div>
       </div>
 
-      <!-- 加班单页的工具栏 -->
-      <div class="who" id="formsTools">
-        <select id="statusFilter" style="width:130px" onchange="loadForms()">
+      <div class="tools" id="rowsTools">
+        <select id="fStatus" style="width:118px" onchange="loadRows()">
           <option value="all">全部状态</option>
           <option value="draft">草稿</option>
           <option value="submitted">待审核</option>
           <option value="approved">已通过</option>
           <option value="rejected">已驳回</option>
         </select>
-        <button class="btn" onclick="loadForms()">刷新</button>
-        <button class="btn primary" onclick="openEditor()">＋ 新建加班单</button>
+        <select id="fDept" style="width:130px;display:none" onchange="loadRows()"></select>
+        <input id="fFrom" type="date" style="width:140px" title="从哪天" onchange="loadRows()">
+        <input id="fTo" type="date" style="width:140px" title="到哪天" onchange="loadRows()">
+        <input id="fKw" style="width:150px" placeholder="工号 / 姓名 / 备注" oninput="debounceLoad()">
+        <button class="btn" onclick="loadRows()">刷新</button>
+        <button class="btn" onclick="exportCsv()">导出 CSV</button>
+        <button class="btn" onclick="openBatch()">批量录</button>
+        <button class="btn primary" onclick="openEditor()">＋ 记一条</button>
       </div>
 
-      <!-- 账号页的工具栏 -->
-      <div class="who" id="usersTools" style="display:none">
+      <div class="tools" id="usersTools" style="display:none">
         <input id="userFilter" style="width:210px" placeholder="搜账号 / 姓名 / 部门" oninput="renderUsers()">
         <button class="btn" onclick="loadUsers()">刷新</button>
         <button class="btn primary" onclick="openUserEditor()">＋ 开账号</button>
       </div>
     </header>
 
-    <div id="formsPanel">
+    <div id="rowsPanel">
       <div class="stat" id="statBar"></div>
 
       <div class="card" style="padding:6px 12px 12px">
+        <div class="panel-head">
+          <div>
+            <b>加班记录</b>
+            <div class="hint">草稿能改能删；提交后由主管/管理员审核</div>
+          </div>
+          <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+            <span class="hint" id="rowCountHint"></span>
+            <button class="btn sm" id="btnSubmitSel" style="display:none" onclick="submitSelected()">提交选中</button>
+          </div>
+        </div>
         <div class="tscroll">
-          <table id="formTable">
+          <table id="rowTable">
             <thead>
             <tr>
-              <th>单号</th><th>部门</th><th>申请人</th><th>加班日期</th><th>起止</th>
-              <th>类型</th><th>时长</th><th>人数</th><th>状态</th><th>填报</th><th style="text-align:right">操作</th>
+              <th style="width:32px"><input type="checkbox" id="chkAll" onclick="toggleAll(this)" style="width:auto"></th>
+              <th>状态</th><th>加班日期</th><th>开始</th><th>工号</th><th>姓名</th><th>部门</th>
+              <th>时长</th><th>类型</th><th>倍数</th><th>备注</th><th>审批人</th><th style="text-align:right">操作</th>
             </tr>
             </thead>
-            <tbody id="formBody"></tbody>
+            <tbody id="rowBody"></tbody>
           </table>
         </div>
-        <div class="empty" id="formEmpty" style="display:none">这里还没有单子</div>
+        <div class="empty" id="rowEmpty" style="display:none">这段时间还没有加班记录</div>
       </div>
     </div>
 
@@ -255,7 +240,7 @@
       <div class="panel-head">
         <div>
           <b>账号与权限</b>
-          <div class="hint">给各部门文员开账号；文员只能填自己部门的单，主管能看全部并审核</div>
+          <div class="hint">给各部门文员开账号；文员只能录自己部门的，主管能看全部并审核</div>
         </div>
         <span class="hint" id="userCountHint" style="margin-left:auto"></span>
       </div>
@@ -270,77 +255,94 @@
   </main>
 </div>
 
-<!-- 加班单编辑 -->
+<!-- 单条记录 -->
 <div class="mask" id="editMask">
   <div class="modal">
     <div class="modal-head">
-      <h2 id="editTitle">新建加班单</h2>
+      <h2 id="editTitle">记一条加班</h2>
       <button class="x" onclick="closeEditor()">✕</button>
     </div>
     <div class="modal-body">
-      <div class="grid3">
-        <label class="f">部门<select id="fDept"></select></label>
-        <label class="f">申请人<input id="fApplicant" placeholder="谁加班"></label>
-        <label class="f">加班日期<input id="fDate" type="date"></label>
+      <div class="grid2">
+        <label class="f">部门<select id="eDept"></select></label>
+        <label class="f">员工（输工号或姓名）
+          <input id="eEmp" list="empList" placeholder="例：NO781 或 张三" onchange="syncEmp()" oninput="syncEmp()">
+          <datalist id="empList"></datalist>
+        </label>
       </div>
       <div class="grid3">
-        <label class="f">开始<input id="fStart" type="time" value="18:00"></label>
-        <label class="f">结束<input id="fEnd" type="time" value="21:00"></label>
-        <label class="f">时长（小时）<input id="fHours" type="number" step="0.5" min="0" value="3"></label>
+        <label class="f">加班日期<input id="eDate" type="date"></label>
+        <label class="f">开始时间<input id="eBeg" type="time" value="18:00"></label>
+        <label class="f">加班时长（小时）<input id="eHours" type="number" step="0.5" min="0" max="24" value="3"></label>
       </div>
       <div class="grid3">
-        <label class="f">加班类型<select id="fType">
-          <option value="workday">工作日加班（1.5 倍）</option>
-          <option value="restday">休息日加班（2 倍）</option>
-          <option value="holiday">法定节假日（3 倍）</option>
-        </select></label>
-        <label class="f">餐补（元）<input id="fMeal" type="number" step="1" min="0" value="0" placeholder="0 = 不申请"></label>
-        <label class="f">合计（人数 / 工时 / 餐补）
-          <input id="fSum" readonly value="—" style="background:#f8fafd"></label>
+        <label class="f">加班类型<select id="eType" onchange="syncFactor()"></select></label>
+        <label class="f">折算倍数<input id="eFactor" type="number" step="0.25" min="0" max="5" value="1"></label>
+        <label class="f">折算工时<input id="eCal" readonly value="—" style="background:#f8fafd"></label>
       </div>
-      <label class="f">加班事由<textarea id="fReason" rows="2" placeholder="例如：产线赶货 / 设备保养 / 月度结账"></textarea></label>
-
-      <div>
-        <div style="display:flex;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
-          <b style="font-size:12.5px">加班人员明细</b>
-          <span class="hint">按人头填时长；不填就跟着上面的时长</span>
-          <button class="btn sm" style="margin-left:auto" onclick="addItemRow()">＋ 加一行</button>
-        </div>
-
-        <!-- 批量添加 -->
-        <div class="batch">
-          <div class="batch-row">
-            <button class="btn sm" onclick="importDeptAll()">按部门全员导入</button>
-            <button class="btn sm" onclick="togglePaste()">粘贴多行导入</button>
-            <span class="hint">统一时长</span>
-            <input id="batchHours" type="number" step="0.5" min="0" placeholder="3" style="width:74px">
-            <button class="btn sm" onclick="applyAllHours()">套用到全部</button>
-            <button class="btn sm danger" style="margin-left:auto" onclick="clearItems()">清空明细</button>
-          </div>
-          <div id="pasteBox" style="display:none">
-            <textarea id="pasteText" rows="3" placeholder="一行一个：工号或姓名，后面可跟时长（空格/逗号/Tab 分隔）
-例如：
-S0001 3
-张三
-李四,4"></textarea>
-            <div style="display:flex;gap:8px;margin-top:8px">
-              <button class="btn sm primary" onclick="doPaste()">导入这几行</button>
-              <span class="hint">重复的人会自动跳过；姓名重名的只取第一个，建议用工号</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="items">
-          <div class="row head"><div>员工</div><div>时长(h)</div><div>备注</div><div></div></div>
-          <div id="itemRows"></div>
-        </div>
-      </div>
+      <label class="f">备注<textarea id="eNote" rows="2" placeholder="例如：产线赶货 / 设备保养 / 月度结账"></textarea></label>
+      <div class="hint">老系统就这几项：工号、部门、加班日期、开始时间、小时数、类型、倍数、备注。没有结束时间，也不靠起止相减。</div>
       <div class="err" id="editErr"></div>
     </div>
     <div class="modal-foot">
       <button class="btn ghost" onclick="closeEditor()">取消</button>
-      <button class="btn" onclick="saveForm(false)">存草稿</button>
-      <button class="btn primary" onclick="saveForm(true)">保存并提交</button>
+      <button class="btn" onclick="saveRow(false)">存草稿</button>
+      <button class="btn primary" onclick="saveRow(true)">保存并提交</button>
+    </div>
+  </div>
+</div>
+
+<!-- 批量录入 -->
+<div class="mask" id="batchMask">
+  <div class="modal wide">
+    <div class="modal-head">
+      <h2>批量录加班（一人一行）</h2>
+      <button class="x" onclick="closeBatch()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="grid3">
+        <label class="f">部门<select id="bDept" onchange="refreshBatchEmps()"></select></label>
+        <label class="f">加班日期<input id="bDate" type="date"></label>
+        <label class="f">开始时间<input id="bBeg" type="time" value="18:00"></label>
+      </div>
+      <div class="grid3">
+        <label class="f">加班类型<select id="bType" onchange="syncBatchFactor()"></select></label>
+        <label class="f">倍数<input id="bFactor" type="number" step="0.25" min="0" max="5" value="1"></label>
+        <label class="f">统一时长（小时）<input id="bHours" type="number" step="0.5" min="0" max="24" value="3"></label>
+      </div>
+      <label class="f">备注<textarea id="bNote" rows="1" placeholder="整批共用的备注，可留空"></textarea></label>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button class="btn sm" onclick="importDeptAll()">把本部门全员加进来</button>
+        <button class="btn sm" onclick="togglePaste()">粘贴名单</button>
+        <button class="btn sm danger" style="margin-left:auto" onclick="clearBatch()">清空</button>
+        <span class="hint" id="batchHint">还没选人</span>
+      </div>
+
+      <div id="pasteBox" style="display:none">
+        <textarea id="pasteText" rows="4" placeholder="一行一个人：工号 或 姓名，后面可跟这个人自己的时长（空格/逗号/Tab 分隔）
+例：
+NO781 3
+张三
+NO244,4"></textarea>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button class="btn sm primary" onclick="doPaste()">解析这几行</button>
+          <span class="hint">重名的只取第一个，建议用工号</span>
+        </div>
+      </div>
+
+      <div class="tscroll" style="max-height:280px;overflow-y:auto;border:1px solid var(--line)">
+        <table id="batchTable" style="min-width:420px">
+          <thead><tr><th>工号</th><th>姓名</th><th>时长(h)</th><th></th></tr></thead>
+          <tbody id="batchBody"></tbody>
+        </table>
+      </div>
+      <div class="err" id="batchErr"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" onclick="closeBatch()">取消</button>
+      <button class="btn" onclick="saveBatch(false)">存草稿</button>
+      <button class="btn primary" onclick="saveBatch(true)">保存并全部提交</button>
     </div>
   </div>
 </div>
@@ -357,7 +359,7 @@ S0001 3
       <div class="grid2">
         <label class="f">部门<select id="uDept"></select></label>
         <label class="f">角色<select id="uRole">
-          <option value="clerk">文员（只填本部门）</option>
+          <option value="clerk">文员（只录本部门）</option>
           <option value="manager">主管（全部+审核）</option>
           <option value="admin">管理员（含账号管理）</option>
         </select></label>
@@ -378,7 +380,8 @@ S0001 3
 <div class="toast" id="toast"></div>
 
 <script>
-let me=null, forms=[], depts=[], emps=[], users=[], tab='mine', editingItems=[], editingUserId=0, editingFormId=0;
+let me=null, rows=[], depts=[], emps=[], types=[], users=[], tab='mine', sel=new Set();
+let editingId=0, batchItems=[], editingUserId=0, kwTimer=0;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(t){const el=$('toast');el.textContent=t;el.classList.add('on');setTimeout(()=>el.classList.remove('on'),2200);}
@@ -393,8 +396,7 @@ function showLogin(){$('loginView').style.display='grid';$('appView').classList.
 function showApp(){$('loginView').style.display='none';$('appView').classList.add('on');}
 
 async function boot(){
-  try{ me=await api('/ot/api/me'); }
-  catch(e){ showLogin(); return; }
+  try{ me=await api('/ot/api/me'); }catch(e){ showLogin(); return; }
   await afterLogin();
 }
 async function afterLogin(){
@@ -403,9 +405,15 @@ async function afterLogin(){
   $('tabUsers').style.display=me.isAdmin?'':'none';
   if(!me.canReview) document.querySelector('[data-tab="review"]').style.display='none';
   depts=await api('/ot/api/depts');
-  fillDeptSelect($('fDept'),me); fillDeptSelect($('uDept'),null);
-  if(!me.canReview){ $('fDept').value=me.deptId; $('fDept').disabled=true; }
-  await loadForms();
+  types=await api('/ot/api/types');
+  fillDept($('eDept'),me); fillDept($('bDept'),me); fillDept($('uDept'),null); fillDept($('fDept'),null);
+  $('fDept').style.display = me.canReview ? '' : 'none';
+  fillTypes($('eType')); fillTypes($('bType'));
+  if(!me.canReview){ $('eDept').value=me.deptId; $('eDept').disabled=true; $('bDept').value=me.deptId; $('bDept').disabled=true; }
+  // 默认看本月
+  const t=new Date(), m=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0');
+  $('fFrom').value=m+'-01'; $('fTo').value=t.toISOString().slice(0,10);
+  await loadRows();
 }
 async function doLogin(){
   $('lgErr').textContent='';
@@ -416,10 +424,22 @@ async function doLogin(){
 }
 async function doLogout(){ await fetch('/ot/api/logout',{method:'POST'}); me=null; showLogin(); }
 
-function fillDeptSelect(sel,user){
+function fillDept(sel,user){
   sel.innerHTML='<option value="">（不指定）</option>'+
     depts.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
   if(user&&user.deptId) sel.value=user.deptId;
+}
+function fillTypes(sel){
+  sel.innerHTML=types.map(t=>`<option value="${esc(t.id)}">${esc(t.id)} · ${esc(t.name)}（${t.factor}倍）</option>`).join('');
+}
+function syncFactor(){
+  const t=types.find(x=>x.id===$('eType').value);
+  if(t) $('eFactor').value=t.factor;
+  recalcCal();
+}
+function syncBatchFactor(){
+  const t=types.find(x=>x.id===$('bType').value);
+  if(t) $('bFactor').value=t.factor;
 }
 
 document.querySelectorAll('#tabs button').forEach(b=>{
@@ -427,128 +447,217 @@ document.querySelectorAll('#tabs button').forEach(b=>{
     document.querySelectorAll('#tabs button').forEach(x=>x.classList.remove('on'));
     b.classList.add('on'); tab=b.dataset.tab;
     const isUsers=tab==='users';
-    // 两个页面各玩各的：账号页不再挂着加班单的筛选、统计和列表
-    $('formsPanel').style.display=isUsers?'none':'';
+    $('rowsPanel').style.display=isUsers?'none':'';
     $('usersPanel').style.display=isUsers?'':'none';
-    $('formsTools').style.display=isUsers?'none':'';
+    $('rowsTools').style.display=isUsers?'none':'';
     $('usersTools').style.display=isUsers?'':'none';
-    const title={mine:'我的加班单',review:'待审核',users:'账号'}[tab]||'加班单';
-    const sub={mine:'填单、存草稿、提交都在这',review:'主管 / 管理员在这里通过或驳回',users:'给各部门文员开账号、停用离职账号'}[tab]||'';
-    if($('pageTitle')) $('pageTitle').textContent=title;
-    if($('pageSub')) $('pageSub').textContent=sub;
+    const title={mine:'加班记录',review:'待审核',users:'账号'}[tab]||'加班记录';
+    const sub={mine:'一人一行，字段跟老 HR 对齐',review:'主管 / 管理员在这里通过或驳回',users:'给各部门文员开账号、停用离职账号'}[tab]||'';
+    $('pageTitle').textContent=title; $('pageSub').textContent=sub;
+    if(tab==='review') $('fStatus').value='submitted';
     if(isUsers){ await loadUsers(); $('userFilter').value=''; }
-    else await loadForms();
+    else await loadRows();
   };
 });
 
-async function loadForms(){
-  forms=await api('/ot/api/forms?status='+encodeURIComponent($('statusFilter').value));
-  const list=tab==='review'?forms.filter(f=>f.status==='submitted'):forms;
-  $('formBody').innerHTML=list.map(f=>{
-    const acts=[];
-    if(f.status==='draft'){
-      acts.push(`<button class="btn sm" onclick="openEditor(${f.id})">编辑</button>`);
-      acts.push(`<button class="btn sm primary" onclick="doAction(${f.id},'submit')">提交</button>`);
-      acts.push(`<button class="btn sm danger" onclick="doAction(${f.id},'delete')">删</button>`);
-    }
-    if(f.status==='submitted'&&me.canReview){
-      acts.push(`<button class="btn sm primary" onclick="doAction(${f.id},'approve')">通过</button>`);
-      acts.push(`<button class="btn sm danger" onclick="doAction(${f.id},'reject')">驳回</button>`);
-    }
-    if(f.status!=='draft') acts.push(`<button class="btn sm" onclick="location.href='/ot/api/forms/${f.id}.csv'">CSV</button>`);
-    return `<tr>
-      <td>${esc(f.code||'—')}</td><td>${esc(f.deptName)}</td><td>${esc(f.applicant)}</td>
-      <td>${fmtDay(f.otDate)}</td><td>${esc(f.startTime)}–${esc(f.endTime)}</td>
-      <td>${esc(f.typeText||'工作日')}</td>
-      <td>${f.hours.toFixed(1)}h</td><td>${f.items.length}</td>
-      <td><span class="tag ${f.status}">${esc(f.statusText)}</span></td>
-      <td>${esc(f.createdBy)}<div class="hint">${esc(f.createdAt)}</div></td>
-      <td style="text-align:right">${acts.join(' ')}</td></tr>`;
-  }).join('');
-  $('formEmpty').style.display=list.length?'none':'';
-  const all=forms;
-  const m=new Date().toISOString().slice(0,7).replace('-','');
-  const cur=all.filter(f=>f.otDate.startsWith(m));
-  $('statBar').innerHTML=`
-    <div class="box"><div class="k">本月单子</div><div class="v">${cur.length}</div></div>
-    <div class="box"><div class="k">待审核</div><div class="v" style="color:var(--warn)">${all.filter(f=>f.status==='submitted').length}</div></div>
-    <div class="box"><div class="k">已通过</div><div class="v" style="color:var(--ok)">${cur.filter(f=>f.status==='approved').length}</div></div>
-    <div class="box"><div class="k">本月审批工时</div><div class="v">${cur.filter(f=>f.status==='approved').reduce((s,f)=>s+f.hours,0).toFixed(1)}<small> h</small></div></div>`;
-  $('reviewBadge').textContent=all.filter(f=>f.status==='submitted').length?'('+all.filter(f=>f.status==='submitted').length+')':'';
+function qs(){
+  const p=new URLSearchParams();
+  const st=$('fStatus').value; if(st&&st!=='all') p.set('status',st);
+  if($('fFrom').value) p.set('from',$('fFrom').value.replace(/-/g,''));
+  if($('fTo').value) p.set('to',$('fTo').value.replace(/-/g,''));
+  if(me.canReview&&$('fDept').value) p.set('dept',$('fDept').value);
+  if($('fKw').value.trim()) p.set('kw',$('fKw').value.trim());
+  return p.toString();
+}
+function debounceLoad(){ clearTimeout(kwTimer); kwTimer=setTimeout(loadRows,320); }
+
+async function loadRows(){
+  rows=await api('/ot/api/rows?'+qs());
+  sel.clear();
+  renderRows(); renderStats();
 }
 function fmtDay(d){return d&&d.length===8?`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`:d||'';}
+function fmtBeg(b){return b&&b.length>=4?`${b.slice(0,2)}:${b.slice(2,4)}`:'';}
 function fmtDayInput(d){return d&&d.length===8?`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`:'';}
 
-// ---------- 编辑 ----------
+function renderRows(){
+  const list=tab==='review'?rows.filter(r=>r.status==='submitted'):rows;
+  $('rowBody').innerHTML=list.map(r=>{
+    const acts=[];
+    if(r.status==='draft'){
+      acts.push(`<button class="btn sm" onclick="openEditor(${r.id})">编辑</button>`);
+      acts.push(`<button class="btn sm primary" onclick="doAction(${r.id},'submit')">提交</button>`);
+      acts.push(`<button class="btn sm danger" onclick="doAction(${r.id},'delete')">删</button>`);
+    }
+    if(r.status==='submitted'&&me.canReview){
+      acts.push(`<button class="btn sm primary" onclick="doAction(${r.id},'approve')">通过</button>`);
+      acts.push(`<button class="btn sm danger" onclick="doAction(${r.id},'reject')">驳回</button>`);
+    }
+    const chk=r.status==='draft'
+      ? `<input type="checkbox" style="width:auto" ${sel.has(r.id)?'checked':''} onclick="pick(${r.id},this.checked)">`:'';
+    return `<tr>
+      <td>${chk}</td>
+      <td><span class="tag ${r.status}">${esc(r.statusText)}</span></td>
+      <td>${fmtDay(r.otDate)}</td><td>${fmtBeg(r.begTime)||'—'}</td>
+      <td>${esc(r.empId)}</td><td>${esc(r.empName)}</td><td>${esc(r.deptName||r.deptId||'—')}</td>
+      <td>${r.hours.toFixed(2).replace(/\.?0+$/,'')} h</td>
+      <td>${esc(r.typeText||r.otType)}</td><td>×${String(r.factor).replace(/\.?0+$/,'')}</td>
+      <td class="wrap-cell">${esc(r.note||'')}</td>
+      <td>${esc(r.approveEmp||'—')}</td>
+      <td style="text-align:right">${acts.join(' ')}</td></tr>`;
+  }).join('');
+  $('rowEmpty').style.display=list.length?'none':'';
+  $('rowCountHint').textContent=`${list.length} 条`+(list.length>=500?'（只显示最近 500 条）':'');
+  $('btnSubmitSel').style.display=sel.size?'':'none';
+  $('btnSubmitSel').textContent=`提交选中 ${sel.size} 条`;
+  $('chkAll').checked = list.length>0 && list.every(r=>r.status!=='draft'||sel.has(r.id));
+}
+function pick(id,on){ on?sel.add(id):sel.delete(id); renderRows(); }
+function toggleAll(box){
+  const list=(tab==='review'?rows.filter(r=>r.status==='submitted'):rows).filter(r=>r.status==='draft');
+  if(box.checked) list.forEach(r=>sel.add(r.id)); else sel.clear();
+  renderRows();
+}
+function renderStats(){
+  const m=new Date().toISOString().slice(0,7).replace('-','');
+  const cur=rows.filter(r=>r.otDate.startsWith(m));
+  const okH=cur.filter(r=>r.status==='approved').reduce((s,r)=>s+r.hours,0);
+  const people=new Set(cur.map(r=>r.empId)).size;
+  const pending=rows.filter(r=>r.status==='submitted').length;
+  $('statBar').innerHTML=`
+    <div class="box"><div class="k">本月记录</div><div class="v">${cur.length}</div></div>
+    <div class="box"><div class="k">涉及人数</div><div class="v">${people}</div></div>
+    <div class="box"><div class="k">待审核</div><div class="v" style="color:var(--warn)">${pending}</div></div>
+    <div class="box"><div class="k">本月已通过工时</div><div class="v">${okH.toFixed(1)}<small> h</small></div></div>`;
+  $('reviewBadge').textContent=pending?'('+pending+')':'';
+}
+
+// ---------- 单条 ----------
+async function loadEmps(dept){
+  emps=await api('/ot/api/employees'+(dept?'?dept='+encodeURIComponent(dept):''));
+  $('empList').innerHTML=emps.map(e=>`<option value="${esc(e.id)}">${esc(e.name)} · ${esc(e.dept)}</option>`).join('');
+}
+function syncEmp(){
+  const v=$('eEmp').value.trim();
+  if(!v) return;
+  const e=emps.find(x=>String(x.id).toLowerCase()===v.toLowerCase()) ||
+          emps.find(x=>x.name===v) ||
+          emps.find(x=>x.name.includes(v));
+  if(e){ $('eEmp').value=e.id; }
+}
 async function openEditor(id){
-  editingFormId=id||0;
-  $('editErr').textContent='';
-  const f=id?forms.find(x=>x.id===id):null;
-  $('editTitle').textContent=f?'编辑加班单 '+f.code:'新建加班单';
-  $('fDept').value=f?f.deptId:me.deptId||'';
-  $('fApplicant').value=f?f.applicant:(me.displayName||me.login);
-  $('fDate').value=f?fmtDayInput(f.otDate):new Date().toISOString().slice(0,10);
-  $('fStart').value=f?f.startTime:'18:00';
-  $('fEnd').value=f?f.endTime:'21:00';
-  $('fHours').value=f?f.hours:3;
-  $('fType').value=f?(f.otType||'workday'):'workday';
-  $('fMeal').value=f?(f.meal||0):0;
-  $('fReason').value=f?f.reason:'';
-  editingItems=f?f.items.map(i=>({...i})):[];
-  $('pasteBox').style.display='none';
-  await refreshEmployees();
-  renderItems();
+  editingId=id||0; $('editErr').textContent='';
+  const r=id?rows.find(x=>x.id===id):null;
+  $('editTitle').textContent=r?'改这条加班记录':'记一条加班';
+  const dept=r?r.deptId:(me.deptId||$('fDept').value||'');
+  $('eDept').value=dept;
+  await loadEmps(dept);
+  $('eEmp').value=r?r.empId:'';
+  $('eDate').value=r?fmtDayInput(r.otDate):($('fTo').value||new Date().toISOString().slice(0,10));
+  $('eBeg').value=r?(fmtBeg(r.begTime)||'18:00'):'18:00';
+  $('eHours').value=r?r.hours:3;
+  $('eType').value=r?(r.otType||'A'):'A';
+  $('eFactor').value=r?r.factor:(types.find(t=>t.id===$('eType').value)?.factor||1);
+  $('eNote').value=r?r.note:'';
+  recalcCal();
   $('editMask').classList.add('on');
-  recalcHours();
-  updateSum();
 }
 function closeEditor(){$('editMask').classList.remove('on');}
-async function refreshEmployees(){
-  const dept=$('fDept').value;
+function recalcCal(){
+  const h=parseFloat($('eHours').value)||0, f=parseFloat($('eFactor').value)||0;
+  $('eCal').value=`${(h*f).toFixed(2)} h`;
+}
+$('eHours').addEventListener('input',recalcCal);
+$('eFactor').addEventListener('input',recalcCal);
+$('eDept').addEventListener('change',async()=>{ await loadEmps($('eDept').value); });
+
+async function saveRow(submit){
+  $('editErr').textContent='';
+  const empId=$('eEmp').value.trim();
+  if(!empId){ $('editErr').textContent='请选员工（工号）'; return; }
+  const e=emps.find(x=>String(x.id).toLowerCase()===empId.toLowerCase());
+  const d=$('eDate').value.replace(/-/g,'');
+  if(!d||d.length!==8){ $('editErr').textContent='请选加班日期'; return; }
+  const body={
+    id:editingId,
+    empId:e?e.id:empId, empName:e?e.name:'',
+    deptId:$('eDept').value||(e?undefined:''), deptName:$('eDept').selectedOptions[0]?.textContent||'',
+    otDate:d, begTime:$('eBeg').value,
+    hours:parseFloat($('eHours').value)||0,
+    otType:$('eType').value, factor:parseFloat($('eFactor').value)||1,
+    note:$('eNote').value
+  };
+  try{
+    await api('/ot/api/rows',{method:'POST',body:JSON.stringify(body)});
+    const wasNew=!editingId;
+    closeEditor(); await loadRows();
+    if(submit&&wasNew){
+      // 刚建的那条在列表最前
+      const fresh=rows.find(r=>r.status==='draft'&&r.empId===body.empId&&r.otDate===d);
+      if(fresh) await doAction(fresh.id,'submit',true);
+    }
+    toast(submit?'已保存并提交':'已存草稿');
+  }catch(err){ $('editErr').textContent=err.message; }
+}
+
+async function doAction(id,action,silent){
+  let note='';
+  if(action==='approve'||action==='reject'){
+    const t=action==='approve'?'通过这条加班记录？（可留意见）':'驳回这条，写个原因：';
+    note=prompt(t,'')??'';
+    if(action==='reject'&&!note){ toast('驳回要写原因'); return; }
+  }
+  if(action==='delete'&&!confirm('删掉这条草稿？')) return;
+  try{
+    await api(`/ot/api/rows/${id}/${action}`,{method:'POST',body:JSON.stringify({note})});
+    await loadRows();
+    if(!silent) toast('已处理');
+  }catch(e){ alert(e.message); }
+}
+async function submitSelected(){
+  if(!sel.size) return;
+  try{
+    const r=await api('/ot/api/rows/submit-batch',{method:'POST',body:JSON.stringify({ids:[...sel]})});
+    await loadRows(); toast(`已提交 ${r.submitted} 条`);
+  }catch(e){ alert(e.message); }
+}
+function exportCsv(){ location.href='/ot/api/rows.csv?'+qs(); }
+
+// ---------- 批量 ----------
+async function openBatch(){
+  $('batchErr').textContent=''; batchItems=[];
+  $('bDept').value=me.deptId||$('fDept').value||'';
+  $('bDate').value=$('fTo').value||new Date().toISOString().slice(0,10);
+  $('bBeg').value='18:00'; $('bHours').value=3;
+  $('bType').value='A'; syncBatchFactor(); $('bNote').value='';
+  $('pasteBox').style.display='none'; $('pasteText').value='';
+  await refreshBatchEmps(); renderBatch();
+  $('batchMask').classList.add('on');
+}
+function closeBatch(){$('batchMask').classList.remove('on');}
+async function refreshBatchEmps(){
+  const dept=$('bDept').value;
   emps=await api('/ot/api/employees'+(dept?'?dept='+encodeURIComponent(dept):''));
+  $('empList').innerHTML=emps.map(e=>`<option value="${esc(e.id)}">${esc(e.name)} · ${esc(e.dept)}</option>`).join('');
 }
-$('fDept').addEventListener('change',async()=>{await refreshEmployees();renderItems();});
-
-function itemRowHtml(i,idx){
-  const opts=emps.map(e=>`<option value="${esc(e.id)}" data-name="${esc(e.name)}" ${e.id===i.empId?'selected':''}>${esc(e.name)} ${esc(e.id)}</option>`).join('');
-  return `<div class="row">
-    <select onchange="setItem(${idx},'empId',this.value,this.selectedOptions[0].dataset.name)">
-      <option value="">选员工…</option>${opts}</select>
-    <input type="number" step="0.5" min="0" value="${i.hours>0?i.hours:''}" placeholder="跟单" onchange="setItem(${idx},'hours',this.value)">
-    <input value="${esc(i.note||'')}" placeholder="备注" onchange="setItem(${idx},'note',this.value)">
-    <button class="btn sm danger" onclick="delItem(${idx})">删</button>
-  </div>`;
+function renderBatch(){
+  $('batchBody').innerHTML=batchItems.map((i,idx)=>`<tr>
+    <td>${esc(i.empId)}</td><td>${esc(i.empName)}</td>
+    <td><input type="number" step="0.5" min="0" max="24" value="${i.hours>0?i.hours:''}" placeholder="${$('bHours').value||3}"
+      style="width:88px" onchange="setBatchHours(${idx},this.value)"></td>
+    <td style="text-align:right"><button class="btn sm danger" onclick="delBatch(${idx})">删</button></td></tr>`).join('');
+  const h=batchItems.reduce((s,i)=>s+(i.hours>0?i.hours:(parseFloat($('bHours').value)||0)),0);
+  $('batchHint').textContent=batchItems.length?`${batchItems.length} 人 · 合计 ${h.toFixed(1)} h`:'还没选人';
 }
-function renderItems(){
-  $('itemRows').innerHTML=editingItems.map((i,idx)=>itemRowHtml(i,idx)).join('');
-  updateSum();
-}
-function setItem(idx,key,val,name){
-  if(key==='empId'){ editingItems[idx].empId=val; editingItems[idx].empName=name||''; }
-  else if(key==='hours'){ editingItems[idx].hours=parseFloat(val)||0; }
-  else editingItems[idx].note=val;
-  updateSum();
-}
-function delItem(idx){ editingItems.splice(idx,1); renderItems(); }
-function addItemRow(){ editingItems.push({empId:'',empName:'',hours:0,note:''}); renderItems(); }
-
-// ---------- 批量添加明细 ----------
-function updateSum(){
-  const n=editingItems.filter(i=>i.empId).length;
-  const h=editingItems.filter(i=>i.empId).reduce((s,i)=>s+(i.hours>0?i.hours:(parseFloat($('fHours').value)||0)),0);
-  const meal=parseFloat($('fMeal').value)||0;
-  $('fSum').value=`${n} 人 / ${h.toFixed(1)} h / 餐补 ${meal.toFixed(2)} 元`;
-}
+function setBatchHours(i,v){ batchItems[i].hours=parseFloat(v)||0; renderBatch(); }
+function delBatch(i){ batchItems.splice(i,1); renderBatch(); }
+function clearBatch(){ batchItems=[]; renderBatch(); }
 function importDeptAll(){
-  const base=parseFloat($('batchHours').value)||0;
-  const have=new Set(editingItems.map(i=>i.empId).filter(Boolean));
-  let add=0;
-  emps.forEach(e=>{
-    if(have.has(String(e.id))) return;
-    editingItems.push({empId:String(e.id),empName:e.name,hours:base,note:''}); add++;
-  });
-  renderItems();
-  toast(add?`已导入 ${add} 人（${depts.find(d=>d.id===$('fDept').value)?.name||'当前部门'}）`:'这个部门的人都已在明细里');
+  const have=new Set(batchItems.map(i=>i.empId));
+  let n=0;
+  emps.forEach(e=>{ if(have.has(String(e.id)))return; batchItems.push({empId:String(e.id),empName:e.name,hours:0}); n++; });
+  renderBatch();
+  toast(n?`加进来 ${n} 人`:'这个部门的人都已在列表里');
 }
 function togglePaste(){
   const box=$('pasteBox');
@@ -558,94 +667,52 @@ function togglePaste(){
 function doPaste(){
   const lines=$('pasteText').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   if(!lines.length){ toast('先把名单粘进来'); return; }
-  const base=parseFloat($('batchHours').value)||0;
-  const have=new Set(editingItems.map(i=>i.empId).filter(Boolean));
+  const have=new Set(batchItems.map(i=>i.empId));
   const byId={}, byName={};
-  emps.forEach(e=>{ byId[String(e.id)]=e; (byName[e.name]=byName[e.name]||[]).push(e); });
+  emps.forEach(e=>{ byId[String(e.id).toLowerCase()]=e; (byName[e.name]=byName[e.name]||[]).push(e); });
   let add=0, miss=[];
   lines.forEach(line=>{
     const parts=line.split(/[\s,，\t]+/).filter(Boolean);
-    const key=parts[0], hrs=parseFloat(parts[1])||base;
-    let e=byId[key] || (byName[key]&&byName[key][0]);
+    const key=parts[0], hrs=parseFloat(parts[1])||0;
+    let e=byId[key.toLowerCase()] || (byName[key]&&byName[key][0]);
     if(!e){ miss.push(key); return; }
     if(have.has(String(e.id))) return;
     have.add(String(e.id));
-    editingItems.push({empId:String(e.id),empName:e.name,hours:hrs,note:''}); add++;
+    batchItems.push({empId:String(e.id),empName:e.name,hours:hrs}); add++;
   });
-  renderItems();
-  toast(`导入 ${add} 人${miss.length?`，没找到 ${miss.length} 个（${miss.slice(0,3).join('、')}${miss.length>3?'…':''}）`:''}`);
+  renderBatch();
+  toast(`解析进 ${add} 人${miss.length?`，没找到 ${miss.length} 个（${miss.slice(0,3).join('、')}${miss.length>3?'…':''}）`:''}`);
 }
-function applyAllHours(){
-  const h=parseFloat($('batchHours').value);
-  if(!(h>0)){ toast('先填统一时长'); return; }
-  editingItems.forEach(i=>i.hours=h);
-  renderItems();
-  toast(`已把 ${editingItems.length} 行都改成 ${h}h`);
-}
-function clearItems(){
-  if(!editingItems.length) return;
-  if(!confirm('清空全部明细？')) return;
-  editingItems=[]; renderItems();
-}
-
-function recalcHours(){
-  const s=$('fStart').value,e=$('fEnd').value;
-  if(!s||!e) return;
-  const [sh,sm]=s.split(':').map(Number),[eh,em]=e.split(':').map(Number);
-  let h=(eh*60+em-(sh*60+sm))/60;
-  if(h<0)h=0;
-  $('fHours').value=(Math.round(h*4)/4).toFixed(2).replace(/\.00$/,'');
-}
-$('fStart').addEventListener('change',recalcHours);
-$('fEnd').addEventListener('change',recalcHours);
-$('fHours').addEventListener('input',updateSum);
-$('fMeal').addEventListener('input',updateSum);
-
-async function saveForm(submit){
-  $('editErr').textContent='';
-  const d=$('fDate').value.replace(/-/g,'');
-  if(!d||d.length!==8){ $('editErr').textContent='请选加班日期'; return; }
+async function saveBatch(submit){
+  $('batchErr').textContent='';
+  if(!batchItems.length){ $('batchErr').textContent='先加人（按部门全员 or 粘贴名单）'; return; }
+  const d=$('bDate').value.replace(/-/g,'');
+  if(!d||d.length!==8){ $('batchErr').textContent='请选加班日期'; return; }
   const body={
-    id:editingFormId, deptId:$('fDept').value, deptName:$('fDept').selectedOptions[0]?.textContent||'',
-    applicant:$('fApplicant').value, otDate:d,
-    startTime:$('fStart').value, endTime:$('fEnd').value,
-    hours:parseFloat($('fHours').value)||0,
-    otType:$('fType').value, meal:parseFloat($('fMeal').value)||0,
-    reason:$('fReason').value,
-    items:editingItems.filter(i=>i.empId)
+    deptId:$('bDept').value, deptName:$('bDept').selectedOptions[0]?.textContent||'',
+    otDate:d, begTime:$('bBeg').value, otType:$('bType').value,
+    factor:parseFloat($('bFactor').value)||1, hours:parseFloat($('bHours').value)||0,
+    note:$('bNote').value,
+    items:batchItems.map(i=>({empId:i.empId,empName:i.empName,hours:i.hours}))
   };
   try{
-    await api('/ot/api/forms',{method:'POST',body:JSON.stringify(body)});
-    closeEditor();
-    await loadForms();
+    const r=await api('/ot/api/rows/batch',{method:'POST',body:JSON.stringify(body)});
+    closeBatch();
+    await loadRows();
     if(submit){
-      const mine=forms.find(f=>f.applicant===body.applicant&&f.otDate===d&&f.status==='draft');
-      if(mine) await doAction(mine.id,'submit',true);
+      const target=rows.filter(x=>x.status==='draft'&&x.otDate===d&&fmtBeg(x.begTime)===$('bBeg').value);
+      if(target.length){
+        const s=await api('/ot/api/rows/submit-batch',{method:'POST',body:JSON.stringify({ids:target.map(x=>x.id)})});
+        toast(`录了 ${r.added} 条，已提交 ${s.submitted} 条${r.skipped?'；'+r.skipped:''}`);
+        await loadRows(); return;
+      }
     }
-    toast(submit?'已提交，等主管审核':'已存草稿');
-  }catch(e){ $('editErr').textContent=e.message; }
-}
-
-async function doAction(id,action,silent){
-  let note='';
-  if(action==='reject'||action==='approve'){
-    const t=action==='approve'?'通过这张加班单？（可留意见）':'驳回这张加班单，写个原因：';
-    note=prompt(t,'')??'';
-    if(action==='reject'&&!note){ toast('驳回要写原因'); return; }
-  }
-  if(action==='delete'&&!confirm('删掉这张草稿？')) return;
-  try{
-    await api(`/ot/api/forms/${id}/${action}`,{method:'POST',body:JSON.stringify({note})});
-    await loadForms();
-    if(!silent) toast('已处理');
-  }catch(e){ alert(e.message); }
+    toast(`录了 ${r.added} 条${r.skipped?'；'+r.skipped:''}`);
+  }catch(e){ $('batchErr').textContent=e.message; }
 }
 
 // ---------- 账号 ----------
-async function loadUsers(){
-  users=await api('/ot/api/users');
-  renderUsers();
-}
+async function loadUsers(){ users=await api('/ot/api/users'); renderUsers(); }
 function renderUsers(){
   const kw=($('userFilter')?.value||'').trim().toLowerCase();
   const list=kw?users.filter(u=>[u.login,u.displayName,u.deptName,u.deptId].some(v=>String(v||'').toLowerCase().includes(kw))):users;
@@ -657,11 +724,10 @@ function renderUsers(){
     <td style="text-align:right"><button class="btn sm" onclick="openUserEditor(${u.id})">改</button></td></tr>`).join('');
   $('userEmpty').textContent=kw?'没有匹配的账号，换个词试试':(users.length?'':'还没有账号，点右上角「＋ 开账号」');
   $('userEmpty').style.display=list.length?'none':'';
-  $('userCountHint').textContent=kw?`匹配 ${list.length} / ${users.length} 个`: (users.length?`共 ${users.length} 个账号，${users.filter(u=>u.active).length} 个启用`:'');
+  $('userCountHint').textContent=kw?`匹配 ${list.length} / ${users.length} 个`:(users.length?`共 ${users.length} 个账号，${users.filter(u=>u.active).length} 个启用`:'');
 }
 function openUserEditor(id){
-  editingUserId=id||0;
-  $('userErr').textContent='';
+  editingUserId=id||0; $('userErr').textContent='';
   const u=id?users.find(x=>x.id===id):null;
   $('userTitle').textContent=u?'改账号 '+u.login:'新账号';
   $('uLogin').value=u?u.login:''; $('uLogin').disabled=!!u;
@@ -683,6 +749,7 @@ async function saveUser(){
 }
 
 $('lgPwd').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin();});
+$('bHours').addEventListener('input',renderBatch);
 boot();
 </script>
 </body>

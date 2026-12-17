@@ -259,13 +259,14 @@ public partial class DashboardView : UserControl
         try
         {
             var admin = new OvertimeService.OtUser { Login = "dash", Role = "admin" };
-            var forms = await OvertimeService.FormsAsync(cs, admin, "all", CancellationToken.None, 300);
+            var rows = await OvertimeService.RowsAsync(cs, admin, "all", null, null, null, null,
+                CancellationToken.None, 3000);
             var month = DateTime.Today.ToString("yyyyMM");
-            var cur = forms.Count(f => f.OtDate.StartsWith(month));
-            var pending = forms.Count(f => f.Status == "submitted");
-            OtStatText.Text = $"本月 {cur} 张" + (pending > 0 ? $" · 待审 {pending}" : " · 无待审");
+            var cur = rows.Count(r => r.OtDate.StartsWith(month));
+            var pending = rows.Count(r => r.Status == "submitted");
+            OtStatText.Text = $"本月 {cur} 条" + (pending > 0 ? $" · 待审 {pending}" : " · 无待审");
             if (pending > 0)
-                todo.Add(new TodoItem("Accent", $"有 {pending} 张加班单等审核：打开加班单网页 → 待审核"));
+                todo.Add(new TodoItem("Accent", $"有 {pending} 条加班记录等审核：打开加班单网页 → 待审核"));
         }
         catch (Exception ex)
         {
