@@ -463,10 +463,12 @@
                                 <WrapPanel>
                                     <TextBlock Text="端口" Style="{StaticResource RowLabel}" />
                                     <TextBox x:Name="WebPortBox" Width="80" TextAlignment="Center" Margin="0,0,6,0" />
-                                    <TextBlock Text="（建议 18080，被占用就换一个）" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Text="（默认 18083，改完地址就跟着变）" Style="{StaticResource FieldLabel}" />
                                 </WrapPanel>
-                                <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0"
-                                           Text="端口被别的程序占了会自动往后顺延（最多 +9），实际在用哪个端口看「服务与网页」页左上角。" />
+                                <CheckBox x:Name="PortFixedCheck" Margin="0,8,0,0"
+                                          Content="固定用这个端口，被占用也不自动换（地址不漂）" />
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap"
+                                           Text="勾上：端口被别的程序占了就启动失败，并在日志里写清是哪个进程占的——书签、MCP 配置都不用跟着改。不勾：被占用会自动往后顺延，地址会变。" />
                             </StackPanel>
                         </Border>
 

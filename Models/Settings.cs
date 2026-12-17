@@ -45,8 +45,11 @@ public sealed class WebSettings
     /// <summary>启动时一起启动（关掉就只跑桌面功能）。</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>监听端口（局域网内其他电脑用 http://本机IP:端口 访问）。</summary>
-    public int Port { get; set; } = 18080;
+    /// <summary>监听端口（局域网内其他电脑用 http://本机IP:端口 访问）。固定用这一个，地址不会漂。</summary>
+    public int Port { get; set; } = 18083;
+
+    /// <summary>端口被别的程序占用时不要自动往后顺延（地址保持稳定，宁可报错让人去处理占用）。</summary>
+    public bool PortFixed { get; set; } = true;
 
     /// <summary>MCP 接口开关。</summary>
     public bool McpEnabled { get; set; } = true;

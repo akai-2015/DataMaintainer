@@ -179,7 +179,7 @@ public partial class WebServiceView : UserControl
     private string CurrentIpPort(out string ip, out int port)
     {
         ip = WebHostService.LocalIp();
-        port = _host?.Running == true ? _host.Port : (_config?.Web.Port ?? 18080);
+        port = _host?.Running == true ? _host.Port : (_config?.Web.Port ?? 18083);
         return ip;
     }
 

@@ -546,6 +546,7 @@ public partial class SettingsWindow : Window
         var w = _config.Web;
         WebEnabledCheck.IsChecked = w.Enabled;
         WebPortBox.Text = w.Port.ToString();
+        PortFixedCheck.IsChecked = w.PortFixed;
         McpCheck.IsChecked = w.McpEnabled;
         OtCheck.IsChecked = w.OvertimeEnabled;
         OtConnBox.Text = w.OvertimeConnectionString;
@@ -577,6 +578,7 @@ public partial class SettingsWindow : Window
         var w = _config.Web;
         w.Enabled = WebEnabledCheck.IsChecked == true;
         if (int.TryParse(WebPortBox.Text.Trim(), out var port) && port >= 1024 && port <= 65535) w.Port = port;
+        w.PortFixed = PortFixedCheck.IsChecked == true;
         w.McpEnabled = McpCheck.IsChecked == true;
         // 令牌只走清单；旧单令牌字段保持空，避免两份同时生效
         w.McpToken = "";

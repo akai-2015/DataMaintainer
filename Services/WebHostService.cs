@@ -62,10 +62,11 @@ public sealed class WebHostService
             }
         }
 
-        // 端口被别的程序占了就往后面找几个，别让整个服务起不来
-        var candidates = new[] { port }
-            .Concat(Enumerable.Range(1, 9).Select(i => port + i))
-            .ToArray();
+        // 默认死守配置里的端口：地址固定，书签/客户端不用跟着改。
+        // 只有在设置里关掉「固定端口」时才往后面找几个，别让整个服务起不来。
+        var candidates = config.Web.PortFixed
+            ? new[] { port }
+            : new[] { port }.Concat(Enumerable.Range(1, 9).Select(i => port + i)).ToArray();
 
         foreach (var p in candidates)
         {
@@ -104,11 +105,62 @@ public sealed class WebHostService
                     log.Write("[服务] 启动失败：" + ex.Message);
                     return "启动失败：" + ex.Message;
                 }
+                if (config.Web.PortFixed)
+                {
+                    var who = DescribePortOwner(p);
+                    var msg = $"端口 {p} 被占用" + (who.Length > 0 ? $"（{who}）" : "") +
+                              "，服务没起来。配置里固定用这个端口（地址不漂），请关掉占用它的程序，或到「设置 → 接口与网页」换一个端口。";
+                    log.Write("[服务] " + msg);
+                    return "启动失败：" + msg;
+                }
                 log.Write($"[服务] 端口 {p} 用不了（被占用或被系统保留），换下一个");
             }
         }
 
         return $"启动失败：{port}~{port + 9} 这些端口都用不了，请到「设置 → 接口与网页」换一个。";
+    }
+
+    /// <summary>端口被谁占着：查 netstat 找到 PID 再问进程名，拿不到就返回空串。</summary>
+    private static string DescribePortOwner(int port)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("netstat", "-ano -p TCP")
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var proc = System.Diagnostics.Process.Start(psi);
+            if (proc is null) return "";
+            var text = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(3000);
+            var needle = $":{port} ";
+            foreach (var line in text.Split('\n'))
+            {
+                if (!line.Contains("LISTENING", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!line.Contains(needle, StringComparison.Ordinal)) continue;
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 5) continue;
+                if (!int.TryParse(parts[^1].Trim(), out var pid)) continue;
+                try
+                {
+                    var owner = System.Diagnostics.Process.GetProcessById(pid);
+                    var path = "";
+                    try { path = owner.MainModule?.FileName ?? ""; } catch { }
+                    return string.IsNullOrWhiteSpace(path) ? $"pid {pid} {owner.ProcessName}" : $"pid {pid} {owner.ProcessName}：{path}";
+                }
+                catch
+                {
+                    return $"pid {pid}";
+                }
+            }
+        }
+        catch
+        {
+            // 查不到就算了，提示里不带占用者
+        }
+        return "";
     }
 
     /// <summary>端口被占用 / 被系统保留（WSAEACCES）都算"换一个再试"，别的错误才真失败。</summary>
