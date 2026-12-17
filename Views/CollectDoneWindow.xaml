@@ -34,12 +34,19 @@
                            TextWrapping="Wrap" />
             </Border>
 
+            <!-- 诊断条：库里今天 0 条时，说清是采集没跑，而不是「没人打卡」 -->
+            <Border x:Name="DiagBorder" Background="{StaticResource WarnSoft}" CornerRadius="8" Padding="12,9"
+                    Margin="0,8,0,0" Visibility="Collapsed">
+                <TextBlock x:Name="DiagText" FontSize="12.5" Foreground="{StaticResource Warn}"
+                           TextWrapping="Wrap" LineHeight="19" />
+            </Border>
+
             <!-- 逐台明细 -->
             <Border Style="{StaticResource Card}" Padding="14,6,14,8" Margin="0,12,0,0">
                 <StackPanel>
                     <Grid Margin="0,4,0,6">
                         <TextBlock Text="每台考勤机" FontWeight="SemiBold" FontSize="12.5" />
-                        <TextBlock Text="今日条数 / 本次新增 / 最近一条" Style="{StaticResource Caption}"
+                        <TextBlock Text="今日条数 / 本次新增 / 最近一次打卡" Style="{StaticResource Caption}"
                                    HorizontalAlignment="Right" VerticalAlignment="Center" />
                     </Grid>
                     <ItemsControl x:Name="DeviceList">
@@ -70,7 +77,7 @@
                                                            Foreground="{Binding DeltaFg}" />
                                             </Border>
                                             <TextBlock Text="{Binding LastText}" Style="{StaticResource Caption}"
-                                                       Margin="10,0,0,0" VerticalAlignment="Center" Width="92"
+                                                       Margin="10,0,0,0" VerticalAlignment="Center" Width="108"
                                                        TextAlignment="Right" />
                                         </StackPanel>
                                     </Grid>

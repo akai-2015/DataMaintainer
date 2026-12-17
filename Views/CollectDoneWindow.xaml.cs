@@ -23,9 +23,13 @@ public partial class CollectDoneWindow : Window
         SubText.Text = $"{DateTime.Now:HH:mm:ss} · {(scheduled ? "定时采集" : "手动采集")} · " +
                        $"设备在线 {online}/{total}";
 
-        TotalText.Text = devices.Count == 0
+        var syncNote = outcome.SyncRan
+            ? (outcome.SyncOk ? $"；已直采（{outcome.SyncSummary}）" : $"；直采失败（{outcome.SyncSummary}）")
+            : "";
+
+        TotalText.Text = (devices.Count == 0
             ? $"在线 {online}/{total}；今日打卡正本 {outcome.Today:N0} 条"
-            : $"今日 {devices.Count} 台机合计 {today:N0} 条，本次新增 {added:N0} 条；近 7 天打卡正本 {outcome.Week:N0} 条";
+            : $"今日 {devices.Count} 台机合计 {today:N0} 条，本次新增 {added:N0} 条；近 7 天打卡正本 {outcome.Week:N0} 条") + syncNote;
 
         DeviceList.ItemsSource = devices.Select(d => new
         {
@@ -46,6 +50,12 @@ public partial class CollectDoneWindow : Window
         FootText.Text = outcome.DbOk
             ? "打卡数据由 HR 的采集程序写进库，本工具只读核对，不重复搬运；处理（生成日台帐）在 HR 客户端里做。"
             : $"打卡条数没读到：{outcome.DbError}";
+
+        if (!string.IsNullOrWhiteSpace(outcome.Diagnosis))
+        {
+            DiagBorder.Visibility = Visibility.Visible;
+            DiagText.Text = outcome.Diagnosis;
+        }
 
         StampText.Text = $"记录：{outcome.Run.Message}";
     }

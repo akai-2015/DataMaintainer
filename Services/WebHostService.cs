@@ -354,21 +354,25 @@ public sealed class WebHostService
                 var probes = await AttendanceService.ProbeAsync(config.Attendance.Devices,
                     config.Attendance.ProbeTimeoutMs, ct);
                 var counts = string.IsNullOrWhiteSpace(cs)
-                    ? new Dictionary<string, (int, int, string)>()
+                    ? new Dictionary<string, AttendanceService.SourceCount>()
                     : await AttendanceService.CountsBySourceAsync(cs, ct);
                 var lines = probes.Select(p =>
                 {
                     counts.TryGetValue(p.SourceId, out var c);
                     return $"{p.Name}（{p.Ip}，源{p.SourceId}）：{(p.Online ? "在线" : "离线 " + p.Error)}，" +
-                           $"今日 {c.Item1} 条，近7天 {c.Item2} 条，最后 {c.Item3}";
+                           $"今日 {c?.Today ?? 0} 条，近7天 {c?.Week ?? 0} 条，今天最后 {(string.IsNullOrEmpty(c?.TodayLast) ? "—" : c!.TodayLast)}，" +
+                           $"最近一天 {(string.IsNullOrEmpty(c?.LastDay) ? "—" : c!.LastDay + " " + c.LastDayTime)}";
                 });
                 return $"共 {probes.Count} 台，在线 {probes.Count(x => x.Online)} 台\n" + string.Join("\n", lines);
             }
 
             case "attendance_stats":
             {
-                var (week, today, last) = await AttendanceService.StatsAsync(cs, ct);
-                return $"近 7 天打卡 {week:N0} 条；今日 {today:N0} 条；最新一条日期 {last}";
+                var (week, today, last, seen) = await AttendanceService.StatsAsync(cs, ct);
+                var extra = today == 0 && week > 0
+                    ? $"（今日 0 条：库里最新 {last}，HR 采集最后一次入库 {(string.IsNullOrEmpty(seen) ? "—" : AttendanceService.PrettyStamp(seen))}，今天还没跑）"
+                    : "";
+                return $"近 7 天打卡 {week:N0} 条；今日 {today:N0} 条；最新一条日期 {last}{extra}";
             }
 
             case "attendance_punches":

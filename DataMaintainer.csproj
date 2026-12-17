@@ -11,7 +11,7 @@
     <RootNamespace>DataMaintainer</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\logo.ico</ApplicationIcon>
-    <Version>2.3.1</Version>
+    <Version>2.3.2</Version>
     <Product>数据维护助手</Product>
     <AssemblyTitle>数据维护助手</AssemblyTitle>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
@@ -34,6 +34,7 @@
   </ItemGroup>
 
 </Project>
+
 
 
 

@@ -134,6 +134,18 @@ public sealed class AttendanceSettings
     /// <summary>打卡正本所在的库（留空就用第一个填了连接串的 SQL Server 目标）。</summary>
     public string ConnectionString { get; set; } = "";
 
+    /// <summary>
+    /// 设备直采脚本（中控机 → 打卡正本）：配了以后「采集」会先跑它，跑完再统计；
+    /// 留空就只核对库里已有的数据，不去设备上拉。
+    /// </summary>
+    public string SyncScript { get; set; } = "";
+
+    /// <summary>跑直采脚本用的 node（留空按 PATH 里的 node）。</summary>
+    public string SyncNode { get; set; } = "node";
+
+    /// <summary>直采脚本一次最多跑多久（秒），超时就杀掉。</summary>
+    public int SyncTimeoutSeconds { get; set; } = 300;
+
     /// <summary>HR 客户端启动器（oclient.exe）；「处理」按钮用它把 HR 叫起来。</summary>
     public string HrLauncher { get; set; } = @"C:\Users\Administrator\Desktop\hrm_setup\oclient.exe";
 

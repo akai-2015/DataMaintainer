@@ -305,7 +305,7 @@ public partial class AttendanceView : UserControl
             if (outcome.DbOk)
             {
                 WeekValue.Text = outcome.Week.ToString("N0");
-                TodayHint.Text = $"今日 {outcome.Today:N0} 条 · 最新 {FormatDay(outcome.LastDate)}";
+                TodayHint.Text = DescribeToday(outcome.Today, outcome.Week, outcome.LastDate, outcome.LastImport);
                 RunValue.Text = string.IsNullOrWhiteSpace(outcome.LastDate) ? "—" : FormatDay(outcome.LastDate);
             }
             else
@@ -416,7 +416,7 @@ public partial class AttendanceView : UserControl
         {
             var stats = await AttendanceService.StatsAsync(cs, CancellationToken.None);
             WeekValue.Text = stats.Week.ToString("N0");
-            TodayHint.Text = $"今日 {stats.Today:N0} 条 · 最新 {FormatDay(stats.LastDate)}";
+            TodayHint.Text = DescribeToday(stats.Today, stats.Week, stats.LastDate, stats.LastImport);
         }
         catch (Exception ex)
         {
@@ -675,4 +675,18 @@ public partial class AttendanceView : UserControl
         yyyymmdd.Length == 8
             ? $"{yyyymmdd[..4]}-{yyyymmdd.Substring(4, 2)}-{yyyymmdd.Substring(6, 2)}"
             : (yyyymmdd == "" ? "—" : yyyymmdd);
+
+    /// <summary>
+    /// 「今日 N 条」这行别只说一半：今天 0 条时要讲清是采集没跑，而不是没人打卡。
+    /// </summary>
+    private static string DescribeToday(int today, int week, string lastDate, string lastImport)
+    {
+        if (today > 0) return $"今日 {today:N0} 条 · 最新 {FormatDay(lastDate)}";
+
+        var seen = AttendanceService.PrettyStamp(lastImport);
+        if (week == 0) return "今日 0 条 · 近 7 天也没有记录";
+        return string.IsNullOrEmpty(seen)
+            ? $"今日 0 条 · 库里最新 {FormatDay(lastDate)}（采集程序今天没跑）"
+            : $"今日 0 条 · 库里最新 {FormatDay(lastDate)}（采集最后 {seen}，今天没跑）";
+    }
 }

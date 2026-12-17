@@ -408,6 +408,41 @@
                                          VerticalContentAlignment="Top" />
                             </StackPanel>
                         </Border>
+
+                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,12,0,12">
+                            <StackPanel>
+                                <TextBlock Text="设备直采（中控机 → 打卡正本）" Style="{StaticResource FieldLabel}" />
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,8" TextWrapping="Wrap"
+                                           Text="填了脚本以后，每次点「采集」都会先跑它，把设备上的新打卡写进库，再统计条数（这才是真的采）。留空 = 只核对库里已有的数据，不去设备上拉。" />
+
+                                <TextBlock Text="直采脚本" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" x:Name="SyncScriptBox" FontFamily="Consolas, Microsoft YaHei UI"
+                                             ToolTip="一般是 C:\hrm_zk\zk_sync.js" />
+                                    <Button Grid.Column="1" Content="浏览…" Margin="8,0,0,0" Click="BrowseSync_Click" />
+                                </Grid>
+
+                                <WrapPanel>
+                                    <TextBlock Text="node" Style="{StaticResource RowLabel}" />
+                                    <TextBox x:Name="SyncNodeBox" Width="220" Margin="0,0,20,0"
+                                             ToolTip="留 node 就按 PATH 找；也可以填完整路径" />
+                                    <TextBlock Text="超时（秒）" Style="{StaticResource RowLabel}" />
+                                    <TextBox x:Name="SyncTimeoutBox" Width="70" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Padding="16,14">
+                            <StackPanel>
+                                <CheckBox x:Name="ShowPopupCheck" Content="采集成功后弹窗，逐台显示每台考勤机采了多少条" />
+                                <CheckBox x:Name="PopupScheduledCheck" Content="定时采集也弹（不想被定时弹窗打扰就取消勾选）"
+                                          Margin="0,8,0,0" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -537,14 +572,6 @@
                                 <TextBox x:Name="OtConnBox" FontFamily="Consolas, Microsoft YaHei UI"
                                          TextWrapping="Wrap"
                                          ToolTip="一般留空即可；想单独放一个库再填这里" />
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource Card}" Padding="16,14" Margin="0,0,0,12">
-                            <StackPanel>
-                                <CheckBox x:Name="ShowPopupCheck" Content="采集成功后弹窗，逐台显示每台考勤机采了多少条" />
-                                <CheckBox x:Name="PopupScheduledCheck" Content="定时采集也弹（不想被定时弹窗打扰就取消勾选）"
-                                          Margin="0,8,0,0" />
                             </StackPanel>
                         </Border>
 

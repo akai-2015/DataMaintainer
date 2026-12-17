@@ -340,6 +340,10 @@ public partial class SettingsWindow : Window
 
         DeviceBox.Text = string.Join(Environment.NewLine, att.Devices.Select(d =>
             string.Join(",", d.Ip, d.Name, d.SourceId, d.Location)));
+
+        SyncScriptBox.Text = att.SyncScript;
+        SyncNodeBox.Text = att.SyncNode;
+        SyncTimeoutBox.Text = att.SyncTimeoutSeconds.ToString();
     }
 
     private void SaveAttendance()
@@ -380,6 +384,12 @@ public partial class SettingsWindow : Window
             });
         }
         att.Devices = devices.Count > 0 ? devices : att.Devices;
+
+        att.SyncScript = SyncScriptBox.Text.Trim();
+        att.SyncNode = SyncNodeBox.Text.Trim();
+        if (int.TryParse(SyncTimeoutBox.Text.Trim(), out var syncSec) && syncSec >= 30 && syncSec <= 3600)
+            att.SyncTimeoutSeconds = syncSec;
+        SyncTimeoutBox.Text = att.SyncTimeoutSeconds.ToString();
     }
 
     // ---------- 定时采集时间点 ----------
@@ -711,6 +721,16 @@ public partial class SettingsWindow : Window
             Filter = "程序 (*.exe)|*.exe|所有文件 (*.*)|*.*"
         };
         if (dlg.ShowDialog() == true) HrLauncherBox.Text = dlg.FileName;
+    }
+
+    private void BrowseSync_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "选设备直采脚本（zk_sync.js）",
+            Filter = "脚本 (*.js)|*.js|所有文件 (*.*)|*.*"
+        };
+        if (dlg.ShowDialog() == true) SyncScriptBox.Text = dlg.FileName;
     }
 }
 

@@ -103,8 +103,12 @@ public static class AttendanceService
         return list;
     }
 
-    /// <summary>近 7 天 / 今日打卡条数，以及最新一条打卡的日期。</summary>
-    public static async Task<(int Week, int Today, string LastDate)> StatsAsync(string connectionString, CancellationToken ct)
+    /// <summary>
+    /// 近 7 天 / 今日打卡条数、最新一条打卡的日期，以及 HR 采集程序最后一次入库的时间
+    /// （最后一项用来判断「库里今天 0 条」到底是因为没人打卡，还是采集根本没跑）。
+    /// </summary>
+    public static async Task<(int Week, int Today, string LastDate, string LastImport)> StatsAsync(
+        string connectionString, CancellationToken ct)
     {
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(ct);
@@ -112,11 +116,23 @@ public static class AttendanceService
             "select " +
             "  (select count(*) from timer_original_rec where mark_date >= convert(varchar(8), dateadd(day,-7,getdate()),112)) as wk, " +
             "  (select count(*) from timer_original_rec where mark_date = convert(varchar(8), getdate(),112)) as td, " +
-            "  (select max(mark_date) from timer_original_rec) as last", conn)
+            "  (select max(mark_date) from timer_original_rec) as last, " +
+            "  (select max(process_date + process_time) from timer_rec_process_log) as seen", conn)
         { CommandTimeout = 60 };
         await using var r = await cmd.ExecuteReaderAsync(ct);
-        if (!await r.ReadAsync(ct)) return (0, 0, "");
-        return (r.GetInt32(0), r.GetInt32(1), r.IsDBNull(2) ? "" : r.GetString(2));
+        if (!await r.ReadAsync(ct)) return (0, 0, "", "");
+        return (r.GetInt32(0), r.GetInt32(1),
+            r.IsDBNull(2) ? "" : r.GetString(2),
+            r.IsDBNull(3) ? "" : Convert.ToString(r.GetValue(3)) ?? "");
+    }
+
+    /// <summary>把 yyyymmddHHmmss（或 yyyymmdd + hhmmss）写成「12-16 18:10」。</summary>
+    public static string PrettyStamp(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var s = raw.Trim();
+        if (s.Length < 12) return s;
+        return $"{s.Substring(4, 2)}-{s.Substring(6, 2)} {s.Substring(8, 2)}:{s.Substring(10, 2)}";
     }
 
     /// <summary>某天的打卡明细（默认当天，最多 500 条），姓名/部门按卡号关联员工档。</summary>
@@ -179,10 +195,39 @@ public static class AttendanceService
         public int Week { get; set; }
         /// <summary>这台机器今天最后一条打卡 HH:mm:ss。</summary>
         public string LastTime { get; set; } = "";
+        /// <summary>库里这台机器最近一条打卡是哪天（yyyymmdd，可能是前几天）。</summary>
+        public string LastDay { get; set; } = "";
+        /// <summary>那天的最后一条打卡 HH:mm:ss。</summary>
+        public string LastDayTime { get; set; } = "";
         /// <summary>相对上次采集新增多少条。</summary>
         public int Delta { get; set; }
 
-        public string LastText => string.IsNullOrWhiteSpace(LastTime) ? "今天还没人打" : LastTime;
+        /// <summary>
+        /// 「最近一条打卡」怎么显示：今天有就打今天的时刻；今天就别硬说没人打，
+        /// 库里明明有前几天的记录，就把那一天的时刻摆出来（例如「昨天 21:00」）。
+        /// </summary>
+        public string LastText
+        {
+            get
+            {
+                if (!Online) return "离线";
+                if (Today > 0 && LastTime.Length >= 4) return "今天 " + Hm(LastTime);
+                if (string.IsNullOrWhiteSpace(LastDay)) return "近 7 天无记录";
+
+                string day;
+                if (DateTime.TryParseExact(LastDay, "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out var d))
+                    day = d.Date == DateTime.Today.AddDays(-1) ? "昨天" : d.ToString("MM-dd");
+                else
+                    day = LastDay;
+
+                var hm = LastDayTime.Length >= 4 ? Hm(LastDayTime) : "";
+                return string.IsNullOrEmpty(hm) ? day : $"{day} {hm}";
+            }
+        }
+
+        private static string Hm(string t) =>
+            t.Length >= 4 ? $"{t[..2]}:{t.Substring(2, 2)}" : t;
         public string DeltaText => Delta > 0 ? $"+{Delta}" : (Delta == 0 ? "0" : Delta.ToString());
         public bool HasData => Today > 0;
     }
@@ -196,23 +241,37 @@ public static class AttendanceService
         public Dictionary<string, int> Counts { get; set; } = new();
     }
 
-    /// <summary>按 source_id 统计今天 / 近 7 天的打卡条数（只读）。</summary>
-    public static async Task<Dictionary<string, (int Today, int Week, string LastTime)>> CountsBySourceAsync(
+    /// <summary>
+    /// 按 source_id 统计今天 / 近 7 天的打卡条数、今天的最后一条，以及最近一天的最后一条
+    /// （今天没有打卡时，也要能说清「这台机最后一次有人打卡是什么时候」）。
+    /// </summary>
+    public static async Task<Dictionary<string, SourceCount>> CountsBySourceAsync(
         string connectionString, CancellationToken ct)
     {
         const string sql = """
-            select isnull(source_id,'') sid,
-                   sum(case when mark_date = @today then 1 else 0 end) today_cnt,
-                   count(*) week_cnt,
-                   max(case when mark_date = @today then mark_time end) last_t
-              from timer_original_rec
-             where mark_date >= @from7
-             group by source_id
+            with w as (
+                select isnull(source_id,'') sid, mark_date, mark_time
+                  from timer_original_rec
+                 where mark_date >= @from7
+            ), agg as (
+                select sid,
+                       sum(case when mark_date = @today then 1 else 0 end) today_cnt,
+                       count(*) week_cnt,
+                       max(mark_date) last_day
+                  from w
+                 group by sid
+            ), lastrec as (
+                select w.sid, max(w.mark_time) last_t
+                  from w join agg a on a.sid = w.sid and a.last_day = w.mark_date
+                 group by w.sid
+            )
+            select a.sid, a.today_cnt, a.week_cnt, isnull(l.last_t,'') last_t, a.last_day
+              from agg a left join lastrec l on l.sid = a.sid
             """;
 
         var today = DateTime.Today.ToString("yyyyMMdd");
         var from7 = DateTime.Today.AddDays(-7).ToString("yyyyMMdd");
-        var map = new Dictionary<string, (int, int, string)>();
+        var map = new Dictionary<string, SourceCount>();
 
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(ct);
@@ -225,11 +284,28 @@ public static class AttendanceService
             var sid = r.IsDBNull(0) ? "" : r.GetString(0).Trim();
             var tc = r.IsDBNull(1) ? 0 : Convert.ToInt32(r.GetValue(1));
             var wc = r.IsDBNull(2) ? 0 : Convert.ToInt32(r.GetValue(2));
-            var lastRaw = r.IsDBNull(3) ? "" : r.GetString(3).Trim();
-            var last = lastRaw.Length >= 6 ? $"{lastRaw[..2]}:{lastRaw.Substring(2, 2)}:{lastRaw.Substring(4, 2)}" : lastRaw;
-            map[sid] = (tc, wc, last);
+            var lastT = r.IsDBNull(3) ? "" : r.GetString(3).Trim();
+            var lastDay = r.IsDBNull(4) ? "" : r.GetString(4).Trim();
+            map[sid] = new SourceCount
+            {
+                Today = tc,
+                Week = wc,
+                TodayLast = lastDay == today ? lastT : "",
+                LastDay = lastDay,
+                LastDayTime = lastT
+            };
         }
         return map;
+    }
+
+    /// <summary>一台设备（一个 source_id）在库里的打卡条数摘要。</summary>
+    public sealed class SourceCount
+    {
+        public int Today { get; init; }
+        public int Week { get; init; }
+        public string TodayLast { get; init; } = "";
+        public string LastDay { get; init; } = "";
+        public string LastDayTime { get; init; } = "";
     }
 
     private static Snapshot LoadSnapshot()
@@ -266,7 +342,7 @@ public static class AttendanceService
         AppConfig config, List<ProbeRow> probes, string connectionString, CancellationToken ct)
     {
         var counts = string.IsNullOrWhiteSpace(connectionString)
-            ? new Dictionary<string, (int, int, string)>()
+            ? new Dictionary<string, SourceCount>()
             : await CountsBySourceAsync(connectionString, ct);
 
         var today = DateTime.Today.ToString("yyyyMMdd");
@@ -287,15 +363,17 @@ public static class AttendanceService
                 Online = p.Online,
                 Ms = p.Ms,
                 Error = p.Error,
-                Today = c.Item1,
-                Week = c.Item2,
-                LastTime = c.Item3 ?? "",
-                Delta = Math.Max(0, c.Item1 - prev)
+                Today = c?.Today ?? 0,
+                Week = c?.Week ?? 0,
+                LastTime = c?.TodayLast ?? "",
+                LastDay = c?.LastDay ?? "",
+                LastDayTime = c?.LastDayTime ?? "",
+                Delta = Math.Max(0, (c?.Today ?? 0) - prev)
             });
         }
 
         // 库里出现、但设备清单里没配的源，也列出来，免得漏看
-        foreach (var kv in counts.Where(kv => list.All(x => x.SourceId != kv.Key) && kv.Value.Item1 > 0))
+        foreach (var kv in counts.Where(kv => list.All(x => x.SourceId != kv.Key) && kv.Value.Today > 0))
         {
             list.Add(new DeviceCountRow
             {
@@ -304,10 +382,12 @@ public static class AttendanceService
                 Ip = "—",
                 Location = "设备清单里没有这个源",
                 Online = true,
-                Today = kv.Value.Item1,
-                Week = kv.Value.Item2,
-                LastTime = kv.Value.Item3 ?? "",
-                Delta = sameDay && snap.Counts.TryGetValue(kv.Key, out var pv) ? Math.Max(0, kv.Value.Item1 - pv) : kv.Value.Item1
+                Today = kv.Value.Today,
+                Week = kv.Value.Week,
+                LastTime = kv.Value.TodayLast,
+                LastDay = kv.Value.LastDay,
+                LastDayTime = kv.Value.LastDayTime,
+                Delta = sameDay && snap.Counts.TryGetValue(kv.Key, out var pv) ? Math.Max(0, kv.Value.Today - pv) : kv.Value.Today
             });
         }
 
@@ -528,6 +608,165 @@ public static class AttendanceService
         }
     }
 
+    // ---------- 设备直采（中控机 → 打卡正本） ----------
+
+    /// <summary>一次直采的结果：这次到底去设备上拉没拉、拉回来几条。</summary>
+    public sealed class SyncOutcome
+    {
+        public bool Ran { get; init; }
+        public bool Ok { get; init; }
+        public int ExitCode { get; init; }
+        public long Ms { get; init; }
+        /// <summary>能直接给用户看的一行（新增了几条）。</summary>
+        public string Summary { get; init; } = "";
+        /// <summary>脚本输出的最后几行，出错时贴出来。</summary>
+        public string Tail { get; init; } = "";
+    }
+
+    /// <summary>
+    /// 跑一次设备直采脚本（默认 C:\hrm_zk\zk_sync.js --refresh）：把设备上的新打卡写进打卡正本。
+    /// 没配脚本就不跑，只核对库。
+    /// </summary>
+    public static SyncOutcome RunDeviceSync(AppConfig config, CancellationToken ct)
+    {
+        var s = config.Attendance;
+        if (string.IsNullOrWhiteSpace(s.SyncScript))
+            return new SyncOutcome { Ran = false, Ok = true, Summary = "未配置设备直采脚本" };
+        if (!File.Exists(s.SyncScript))
+            return new SyncOutcome { Ran = false, Ok = false, Summary = "直采脚本不存在：" + s.SyncScript };
+
+        var node = string.IsNullOrWhiteSpace(s.SyncNode) ? "node" : s.SyncNode;
+        var dir = Path.GetDirectoryName(s.SyncScript);
+        var ext = Path.GetExtension(s.SyncScript).ToLowerInvariant();
+        var isBatch = ext is ".cmd" or ".bat";
+        if (isBatch) { node = "cmd.exe"; }
+        var psi = new System.Diagnostics.ProcessStartInfo(node,
+            isBatch ? $"/c \"{s.SyncScript}\" --refresh" : $"\"{s.SyncScript}\" --refresh")
+        {
+            WorkingDirectory = string.IsNullOrWhiteSpace(dir) ? ConfigService.BaseDirectory : dir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var outSb = new StringBuilder();
+        var errSb = new StringBuilder();
+        try
+        {
+            using var p = new System.Diagnostics.Process { StartInfo = psi };
+            p.OutputDataReceived += (_, e) => { if (e.Data is not null) { lock (outSb) outSb.AppendLine(e.Data); } };
+            p.ErrorDataReceived += (_, e) => { if (e.Data is not null) { lock (errSb) errSb.AppendLine(e.Data); } };
+
+            if (!p.Start())
+                return new SyncOutcome { Ran = false, Ok = false, Summary = "直采脚本启动失败（node 路径对吗？）" };
+
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+
+            var timeout = Math.Max(30, s.SyncTimeoutSeconds);
+            if (!p.WaitForExit(timeout * 1000))
+            {
+                try { p.Kill(true); } catch { /* 已经退了 */ }
+                sw.Stop();
+                return new SyncOutcome
+                {
+                    Ran = true,
+                    Ok = false,
+                    ExitCode = -1,
+                    Ms = sw.ElapsedMilliseconds,
+                    Summary = $"直采超时（>{timeout}s）已中止",
+                    Tail = TailOf(outSb.ToString(), errSb.ToString())
+                };
+            }
+
+            sw.Stop();
+            var text = outSb.ToString();
+            var picked = text.Split('\n')
+                .Select(x => x.Trim())
+                .Where(x => x.StartsWith("[完成]") || x.StartsWith("需新增") || x.Contains("读取失败") || x.StartsWith("采集失败"))
+                .ToList();
+            var summary = picked.Count > 0 ? string.Join("；", picked) : "";
+            if (summary.Length == 0)
+            {
+                var lastLine = text.Split('\n').Select(x => x.Trim()).LastOrDefault(x => x.Length > 0);
+                summary = string.IsNullOrEmpty(lastLine) ? $"直采结束 code={p.ExitCode}" : lastLine;
+            }
+            return new SyncOutcome
+            {
+                Ran = true,
+                Ok = p.ExitCode == 0,
+                ExitCode = p.ExitCode,
+                Ms = sw.ElapsedMilliseconds,
+                Summary = summary,
+                Tail = TailOf(text, errSb.ToString())
+            };
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            return new SyncOutcome
+            {
+                Ran = true,
+                Ok = false,
+                ExitCode = -1,
+                Ms = sw.ElapsedMilliseconds,
+                Summary = "直采跑不起来：" + ex.Message,
+                Tail = TailOf(outSb.ToString(), errSb.ToString())
+            };
+        }
+    }
+
+    private static string TailOf(string stdout, string stderr)
+    {
+        var all = (stdout + (string.IsNullOrWhiteSpace(stderr) ? "" : "\n" + stderr)).Trim();
+        if (all.Length == 0) return "";
+        return string.Join("\n", all.Split('\n').TakeLast(6)).Trim();
+    }
+
+    /// <summary>
+    /// 启动时兜底：直采守护进程（zk_daemon.js，10 分钟一轮）如果没在跑，就把它拉起来。
+    /// 判断依据是 daemon.log 最近有没有更新——20 分钟没动就认为它死了。
+    /// </summary>
+    public static bool EnsureSyncDaemon(AppConfig config, out string message)
+    {
+        message = "";
+        var s = config.Attendance;
+        if (string.IsNullOrWhiteSpace(s.SyncScript)) return false;
+
+        var dir = Path.GetDirectoryName(s.SyncScript);
+        if (string.IsNullOrWhiteSpace(dir)) return false;
+
+        var daemon = Path.Combine(dir, "zk_daemon.js");
+        if (!File.Exists(daemon)) return false;
+
+        var log = Path.Combine(dir, "daemon.log");
+        if (File.Exists(log) && DateTime.Now - File.GetLastWriteTime(log) < TimeSpan.FromMinutes(20))
+            return false;
+
+        try
+        {
+            var node = string.IsNullOrWhiteSpace(s.SyncNode) ? "node" : s.SyncNode;
+            var psi = new System.Diagnostics.ProcessStartInfo(node, $"\"{daemon}\"")
+            {
+                WorkingDirectory = dir,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            System.Diagnostics.Process.Start(psi);
+            message = "直采守护进程没在跑，已重新拉起（每 10 分钟一轮）";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            message = "直采守护进程拉起失败：" + ex.Message;
+            return false;
+        }
+    }
+
     // ---------- 一次完整执行（界面按钮与全局定时共用） ----------
 
     public sealed class CollectOutcome
@@ -538,6 +777,15 @@ public static class AttendanceService
         public int Week { get; init; }
         public int Today { get; init; }
         public string LastDate { get; init; } = "";
+        /// <summary>HR 采集程序最后一次入库的时间（process_date+process_time）。</summary>
+        public string LastImport { get; init; } = "";
+        /// <summary>库里今天 0 条时，把「为什么是 0」说清楚；正常时为空。</summary>
+        public string Diagnosis { get; init; } = "";
+        /// <summary>这次有没有去设备上直采。</summary>
+        public bool SyncRan { get; init; }
+        public bool SyncOk { get; init; } = true;
+        /// <summary>直采的一句话结果（新增几条 / 为什么失败）。</summary>
+        public string SyncSummary { get; init; } = "";
         public bool DbOk { get; init; }
         public string DbError { get; init; } = "";
         public RunRow Run { get; init; } = new();
@@ -567,9 +815,12 @@ public static class AttendanceService
         return new CollectOutcome { Probes = probes, Run = run, DbOk = true };
     }
 
-    /// <summary>探活 + 核对打卡正本，写一条「采集」记录。打卡只读，不搬运。</summary>
+    /// <summary>探活 + （配了直采就先直采）+ 核对打卡正本，写一条「采集」记录。</summary>
     public static async Task<CollectOutcome> CollectOnceAsync(AppConfig config, string kind, CancellationToken ct)
     {
+        // 先把设备上的新打卡搬进库（配了直采脚本才有这一步），然后再统计，这样「采集」是真的采
+        var sync = await Task.Run(() => RunDeviceSync(config, ct), ct);
+
         var probes = await ProbeAsync(config.Attendance.Devices, config.Attendance.ProbeTimeoutMs, ct);
         var online = probes.Count(x => x.Online);
 
@@ -590,10 +841,10 @@ public static class AttendanceService
         }
 
         int week, today;
-        string last;
+        string last, lastImport;
         try
         {
-            (week, today, last) = await StatsAsync(cs, ct);
+            (week, today, last, lastImport) = await StatsAsync(cs, ct);
         }
         catch (Exception ex)
         {
@@ -623,6 +874,7 @@ public static class AttendanceService
         };
 
         List<DeviceCountRow> devices;
+        var syncText = sync.Ran ? $"；直采：{sync.Summary}" : "";
         try
         {
             devices = await DeviceCountsAsync(config, probes, cs, ct);
@@ -635,8 +887,8 @@ public static class AttendanceService
                 Total = probes.Count,
                 Online = online,
                 Rows = todaySum,
-                Ok = online > 0,
-                Message = $"在线 {online}/{probes.Count}；今日各机合计 {todaySum:N0} 条（本次新增 {added:N0}）；近 7 天 {week:N0} 条"
+                Ok = online > 0 && (!sync.Ran || sync.Ok),
+                Message = $"在线 {online}/{probes.Count}；今日各机合计 {todaySum:N0} 条（本次新增 {added:N0}）；近 7 天 {week:N0} 条{syncText}"
             };
         }
         catch
@@ -647,6 +899,27 @@ public static class AttendanceService
         // 一次采集只写一条记录（以前先写占位再写结果，日志里会重复两条）
         AppendRun(run);
 
+        // 库里今天一条都没有、但近 7 天有数据：分「直采跑过」和「没跑」两种说法，别一律说成「没人打卡」
+        var diagnosis = "";
+        if (today == 0 && week > 0)
+        {
+            if (sync.Ran && sync.Ok)
+                diagnosis = $"刚去过设备上拉数据：今天设备那边还没有新打卡（库内最新 {PrettyStamp(last + "000000")}）。" +
+                            "如果是上班时间，先看看考勤机的日期时间对不对。";
+            else if (sync.Ran)
+                diagnosis = $"设备直采失败了：{sync.Summary}。" +
+                            (string.IsNullOrWhiteSpace(sync.Tail) ? "" : $"\n{sync.Tail}") +
+                            " 修好后点「采集」会重跑。";
+            else
+            {
+                var seen = PrettyStamp(lastImport);
+                diagnosis = "今天库里还是 0 条，可设备都在线、近 7 天有 " + week.ToString("N0") + " 条：" +
+                            "打卡还在考勤机里，没被搬进库。HR 采集程序" +
+                            (string.IsNullOrEmpty(seen) ? "今天没有跑过。" : $"最后一次入库是 {seen}，今天还没跑。") +
+                            " 在「设置 → 考勤与采集」里填上设备直采脚本（zk_sync.js），以后点「采集」会自己去设备上拉。";
+            }
+        }
+
         return new CollectOutcome
         {
             Probes = probes,
@@ -654,6 +927,11 @@ public static class AttendanceService
             Week = week,
             Today = today,
             LastDate = last,
+            LastImport = lastImport,
+            Diagnosis = diagnosis,
+            SyncRan = sync.Ran,
+            SyncOk = sync.Ok,
+            SyncSummary = sync.Summary,
             DbOk = true,
             Run = run
         };

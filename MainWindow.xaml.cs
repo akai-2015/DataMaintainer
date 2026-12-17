@@ -94,6 +94,10 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(new Action(async () => await RunScheduledProbeAsync()), DispatcherPriority.ApplicationIdle);
         _web.CollectAsync = McpCollectAsync;
 
+        // 设备直采守护进程（zk_daemon.js）如果没在跑，就把它拉起来——不然库里的打卡会一整天不动
+        if (AttendanceService.EnsureSyncDaemon(_config, out var daemonMsg))
+            _log.Write("[考勤] " + daemonMsg);
+
         Closing += (_, _) =>
         {
             _tick.Stop();
@@ -674,7 +678,9 @@ public partial class MainWindow : Window
         if (due is { } slot)
         {
             _doneSlots.Add(CollectSchedule.Key(slot.At, slot.Label));
-            await RunScheduledCollectAsync(slot.Label);
+            // 准点（前后 5 分钟内）才弹「采集完成」；补采不弹，免得重启几次就被弹几次
+            var late = (now - slot.At).TotalMinutes;
+            await RunScheduledCollectAsync(slot.Label, popup: late <= 5);
             return;
         }
 
@@ -706,7 +712,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task RunScheduledCollectAsync(string? slot = null)
+    private async Task RunScheduledCollectAsync(string? slot = null, bool popup = true)
     {
         _attBusy = true;
         try
@@ -721,8 +727,8 @@ public partial class MainWindow : Window
             AttendancePane.OnExternalRun("采集", outcome.Run.Message);
             _log.Write($"[考勤] 定时采集{(slot is null ? "" : $" {slot}")}：" + outcome.Run.Message);
 
-            // 定时也弹一次逐台条数（可在「设置 → 考勤与采集」关掉）
-            if (_config.Attendance.ShowCollectPopup && _config.Attendance.PopupOnScheduledToo)
+            // 准点采集才弹逐台条数（补采不弹，可在「设置 → 考勤与采集」整个关掉）
+            if (popup && _config.Attendance.ShowCollectPopup && _config.Attendance.PopupOnScheduledToo)
                 AttendancePane.ShowCollectResult(outcome, scheduled: true);
             else
                 UpdateAttendanceScheduleHint();
