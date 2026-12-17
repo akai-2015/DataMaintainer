@@ -79,6 +79,18 @@ public partial class MainWindow : Window
         NavVersion.Text = $"v{UpdateService.VersionText}";
         AttendancePane.Attach(_config, _log);
         AttendancePane.ScheduleChanged += UpdateAttendanceScheduleHint;
+        LedgerPane.Attach(_config, _log);
+        LedgerPane.Counted += n =>
+        {
+            NavLedgerBadgeText.Text = n > 0 ? n.ToString("N0") : "0";
+            NavLedgerBadge.Visibility = Visibility.Visible;
+            NavLedgerBadge.Background = new SolidColorBrush(n > 0
+                ? Color.FromRgb(0x14, 0x3A, 0x2E)
+                : Color.FromRgb(0x3F, 0x24, 0x24));
+            NavLedgerBadgeText.Foreground = new SolidColorBrush(n > 0
+                ? Color.FromRgb(0x74, 0xD6, 0xAE)
+                : Color.FromRgb(0xF3, 0xA3, 0xA3));
+        };
         ServicePane.Attach(_config, _log, _web);
         ServicePane.SettingsRequested += () => OpenSettings_Click(this, new RoutedEventArgs());
         DashboardPane.Attach(_config, _log, _web);
@@ -272,6 +284,7 @@ public partial class MainWindow : Window
         RefreshTargetCombo(0);
         AttendancePane.Attach(_config, _log);
         ServicePane.Attach(_config, _log, _web);
+        LedgerPane.Attach(_config, _log);
         _lastProbeAt = null;
         _lastCollectAt = null;
         UpdateAttendanceScheduleHint();
@@ -607,7 +620,13 @@ public partial class MainWindow : Window
         await ServicePane.RefreshAsync();
     }
 
-    /// <summary>四页互斥切换；返回 true 表示真的换了页（需要拉数据的才去拉）。</summary>
+    private async void NavLedger_Click(object sender, RoutedEventArgs e)
+    {
+        if (!SwitchTo("ledger")) return;
+        await LedgerPane.ActivateAsync();
+    }
+
+    /// <summary>五页互斥切换；返回 true 表示真的换了页（需要拉数据的才去拉）。</summary>
     private bool SwitchTo(string page)
     {
         if (_page == page) return false;
@@ -616,15 +635,18 @@ public partial class MainWindow : Window
         DashboardPane.Visibility = page == "dashboard" ? Visibility.Visible : Visibility.Collapsed;
         MaintenancePane.Visibility = page == "maintain" ? Visibility.Visible : Visibility.Collapsed;
         AttendancePane.Visibility = page == "attendance" ? Visibility.Visible : Visibility.Collapsed;
+        LedgerPane.Visibility = page == "ledger" ? Visibility.Visible : Visibility.Collapsed;
         ServicePane.Visibility = page == "service" ? Visibility.Visible : Visibility.Collapsed;
 
         NavDash.Style = (Style)FindResource(page == "dashboard" ? "NavItemActive" : "NavItem");
         NavMaintain.Style = (Style)FindResource(page == "maintain" ? "NavItemActive" : "NavItem");
         NavAttendance.Style = (Style)FindResource(page == "attendance" ? "NavItemActive" : "NavItem");
+        NavLedger.Style = (Style)FindResource(page == "ledger" ? "NavItemActive" : "NavItem");
         NavService.Style = (Style)FindResource(page == "service" ? "NavItemActive" : "NavItem");
 
         var target = page == "dashboard" ? (UIElement)DashboardPane
             : page == "attendance" ? AttendancePane
+            : page == "ledger" ? LedgerPane
             : page == "service" ? ServicePane
             : MaintenancePane;
         FadeIn(target);
@@ -756,6 +778,7 @@ public partial class MainWindow : Window
             _lastLedgerMsg = string.Join("；", parts);
             _log.Write($"[日账] 自动处理 {at:hh\\:mm}：{_lastLedgerMsg}");
             AttendancePane.OnExternalRun("日账", _lastLedgerMsg);
+            if (_page == "ledger") await LedgerPane.ReloadAsync();
         }
         catch (Exception ex)
         {

@@ -18,7 +18,6 @@ public partial class AttendanceView : UserControl
     private List<AttendanceService.PunchRow> _punches = new();
     private List<AttendanceService.DaySummaryRow> _summary = new();
     private bool _summaryMode;
-    private bool _ledgerMode;
     private bool _badOnly;
     private bool _suppressRangeReload;
 
@@ -64,7 +63,6 @@ public partial class AttendanceView : UserControl
         LoadRuns();
         if (IsVisible) PushStatus(status);
         if (kind == "采集") _ = ScheduledProcessAsync();
-        if (kind == "日账" && _ledgerMode) _ = LoadLedgerAsync();
     }
 
     private async Task ScheduledProcessAsync()
@@ -139,8 +137,7 @@ public partial class AttendanceView : UserControl
     private async void DayPicker_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!IsLoaded || _config is null) return;
-        if (_ledgerMode) await LoadLedgerAsync();
-        else if (!_summaryMode) await LoadPunchesAsync();
+        if (!_summaryMode) await LoadPunchesAsync();
     }
 
     private async void RangePicker_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
@@ -151,9 +148,8 @@ public partial class AttendanceView : UserControl
 
     private async void TabPunch_Click(object sender, RoutedEventArgs e)
     {
-        if (!_summaryMode && !_ledgerMode) return;
+        if (!_summaryMode) return;
         _summaryMode = false;
-        _ledgerMode = false;
         ApplyTabVisual();
         await LoadPunchesAsync();
     }
@@ -162,41 +158,26 @@ public partial class AttendanceView : UserControl
     {
         if (_summaryMode) return;
         _summaryMode = true;
-        _ledgerMode = false;
         ApplyTabVisual();
         await LoadSummaryAsync();
-    }
-
-    private async void TabLedger_Click(object sender, RoutedEventArgs e)
-    {
-        if (_ledgerMode) return;
-        _ledgerMode = true;
-        _summaryMode = false;
-        ApplyTabVisual();
-        await LoadLedgerAsync();
     }
 
     private void ApplyTabVisual()
     {
         PunchBar.Visibility = _summaryMode ? Visibility.Collapsed : Visibility.Visible;
         SummaryBar.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
-        PunchGrid.Visibility = _summaryMode || _ledgerMode ? Visibility.Collapsed : Visibility.Visible;
+        PunchGrid.Visibility = _summaryMode ? Visibility.Collapsed : Visibility.Visible;
         SummaryGrid.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
-        LedgerGrid.Visibility = _ledgerMode ? Visibility.Visible : Visibility.Collapsed;
         FilterBadOnlyButton.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
         Legend.Visibility = _summaryMode ? Visibility.Visible : Visibility.Collapsed;
-        LedgerHint.Visibility = _ledgerMode ? Visibility.Visible : Visibility.Collapsed;
 
         // 左侧菜单栏：选中的一条挂 Tag=on（模板里画蓝色左条 + 浅蓝底）
-        RailPunch.Tag = _summaryMode || _ledgerMode ? null : "on";
+        RailPunch.Tag = _summaryMode ? null : "on";
         RailSummary.Tag = _summaryMode ? "on" : null;
-        RailLedger.Tag = _ledgerMode ? "on" : null;
-        RailPunchTitle.FontWeight = _summaryMode || _ledgerMode ? FontWeights.Normal : FontWeights.SemiBold;
+        RailPunchTitle.FontWeight = _summaryMode ? FontWeights.Normal : FontWeights.SemiBold;
         RailSummaryTitle.FontWeight = _summaryMode ? FontWeights.SemiBold : FontWeights.Normal;
-        RailLedgerTitle.FontWeight = _ledgerMode ? FontWeights.SemiBold : FontWeights.Normal;
-        RailPunch.Foreground = (Brush)FindResource(_summaryMode || _ledgerMode ? "TextSoft" : "Accent");
+        RailPunch.Foreground = (Brush)FindResource(_summaryMode ? "TextSoft" : "Accent");
         RailSummary.Foreground = (Brush)FindResource(_summaryMode ? "Accent" : "TextSoft");
-        RailLedger.Foreground = (Brush)FindResource(_ledgerMode ? "Accent" : "TextSoft");
 
         FilterBadOnlyButton.Content = _badOnly ? "显示全部" : "只看异常";
     }
@@ -211,92 +192,7 @@ public partial class AttendanceView : UserControl
     private async Task ReloadCurrentAsync()
     {
         if (_summaryMode) await LoadSummaryAsync();
-        else if (_ledgerMode) await LoadLedgerAsync();
         else await LoadPunchesAsync();
-    }
-
-    public sealed class LedgerVm
-    {
-        public string EmpId { get; init; } = "";
-        public string Name { get; init; } = "";
-        public string Dept { get; init; } = "";
-        public string On1 { get; init; } = "";
-        public string Off1 { get; init; } = "";
-        public string On2 { get; init; } = "";
-        public string Off2 { get; init; } = "";
-        public string TotalText { get; init; } = "";
-        public string LateText { get; init; } = "";
-        public string EarlyText { get; init; } = "";
-        public string AbsentText { get; init; } = "";
-        public string Result { get; init; } = "";
-        public string ResultText { get; init; } = "";
-        public string ByText { get; init; } = "";
-    }
-
-    /// <summary>日账页：HR 的 timer_list 里这天落了多少人、缺勤多少、是本工具补的还是 HR 处理的。</summary>
-    private async Task LoadLedgerAsync()
-    {
-        if (_config is null) return;
-        var pick = DayPicker.SelectedDate ?? DateTime.Today;
-        var day = pick.ToString("yyyyMMdd");
-        try
-        {
-            var rows = await HrProcessService.LedgerRowsAsync(_config, day, CancellationToken.None);
-            // 打了上班卡、还没打下班卡的：这一天还没走完，别显示成「出勤 0 / 正常」
-            bool InShift(HrProcessService.LedgerRow r) =>
-                r.On1 != "—" && r.Off1 == "—" && r.Off2 == "—" && r.Absent == 0 && r.Result != "C";
-
-            LedgerGrid.ItemsSource = rows.Select(r => new LedgerVm
-            {
-                EmpId = r.EmpId,
-                Name = r.Name,
-                Dept = r.Dept,
-                On1 = r.On1,
-                Off1 = InShift(r) ? "…" : r.Off1,
-                On2 = r.On2,
-                Off2 = r.Off2,
-                TotalText = InShift(r) ? "…" : r.Total > 0 ? (r.Total / 60d).ToString("0.00") : "—",
-                LateText = r.Late > 0 ? r.Late + "′" : "",
-                EarlyText = r.Early > 0 ? r.Early + "′" : "",
-                AbsentText = r.Absent > 0 ? r.Absent + "′" : "",
-                Result = r.Result,
-                ResultText = InShift(r) ? "在班" : r.Result switch
-                {
-                    "C" => "缺勤",
-                    "A" => "迟到",
-                    "B" => "早退",
-                    "D" => "加班",
-                    "E" => "请假",
-                    "F" => "出差",
-                    "G" => "调休",
-                    "" => "正常",
-                    _ => r.Result
-                },
-                ByText = r.By switch
-                {
-                    "dm" => "本工具补",
-                    "auto" => "HR 处理",
-                    "" => "未知",
-                    _ => r.By
-                }
-            }).ToList();
-
-            var absent = rows.Count(r => r.Result == "C");
-            var dm = rows.Count(r => string.Equals(r.By, "dm", StringComparison.OrdinalIgnoreCase));
-            var hours = rows.Sum(r => r.Total) / 60d;
-            var onShift = rows.Count(InShift);
-            PunchCountText.Text = $"{pick:MM-dd} 日账 {rows.Count:N0} 行 · 已结出勤 {hours:N1} h" +
-                                  (onShift > 0 ? $" · 在班未下班 {onShift:N0} 人" : "") +
-                                  $" · 缺勤 {absent:N0} 行 · 本工具补 {dm:N0} 行 / HR 处理 {rows.Count - dm:N0} 行";
-            if (rows.Count == 0)
-                PushStatus($"{pick:MM-dd} 日账是空的：HR 客户端「打卡记录日常处理」没跑，本工具会在 12:10 / 17:45 / 21:50 / 00:20 自动补");
-            else
-                PushStatus($"{pick:MM-dd} 日账已读取：{rows.Count:N0} 行");
-        }
-        catch (Exception ex)
-        {
-            PushStatus("读日账失败：" + ex.Message);
-        }
     }
 
     /// <summary>

@@ -152,6 +152,63 @@ public static class HrProcessService
         return list;
     }
 
+    /// <summary>
+    /// 「日账」页用：按日期区间 + 部门 + 工号/姓名 查 timer_list。
+    /// 不传部门/关键字就是全部；只用一次查询，最多取 limit 行（默认 3000）。
+    /// </summary>
+    public static async Task<List<LedgerRow>> LedgerRangeAsync(AppConfig config, string from, string to,
+        string deptId, string keyword, int limit, CancellationToken ct)
+    {
+        var cs = AttendanceService.ResolveConnectionString(config);
+        if (string.IsNullOrWhiteSpace(cs)) return new List<LedgerRow>();
+
+        var list = new List<LedgerRow>();
+        await using var conn = new SqlConnection(cs);
+        await conn.OpenAsync(ct);
+        const string sql = """
+            select top (@n) l.emp_id, isnull(e.name,''), isnull(d.dept_name, isnull(l.dept_id,'')),
+                   isnull(l.on_time_1,''), isnull(l.off_time_1,''), isnull(l.on_time_2,''), isnull(l.off_time_2,''),
+                   isnull(l.total_minute,0), isnull(l.on_late_minute,0), isnull(l.off_early_minute,0),
+                   isnull(l.absent_minute,0), isnull(l.process_result,''), isnull(l.create_user_id,''),
+                   isnull(l.class_date,'')
+              from timer_list l
+              left join emp e on e.emp_id = l.emp_id
+              left join (select dept_id, max(dept_name) dept_name from emp_dept group by dept_id) d
+                     on d.dept_id = l.dept_id
+             where l.class_date >= @f and l.class_date <= @t
+               and (@dept = '' or l.dept_id = @dept)
+               and (@kw = '' or l.emp_id like @kw or e.name like @kw)
+             order by l.class_date desc, d.dept_name, l.emp_id
+            """;
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 90 };
+        cmd.Parameters.AddWithValue("@n", Math.Clamp(limit, 1, 20000));
+        cmd.Parameters.AddWithValue("@f", from);
+        cmd.Parameters.AddWithValue("@t", to);
+        cmd.Parameters.AddWithValue("@dept", deptId ?? "");
+        cmd.Parameters.AddWithValue("@kw", string.IsNullOrWhiteSpace(keyword) ? "" : "%" + keyword.Trim() + "%");
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            var day = r.IsDBNull(13) ? "" : r.GetString(13).Trim();
+            list.Add(new LedgerRow(
+                r.IsDBNull(0) ? "" : r.GetString(0).Trim(),
+                r.IsDBNull(1) ? "" : r.GetString(1),
+                r.IsDBNull(2) ? "" : r.GetString(2),
+                day.Length == 8 ? $"{day[..4]}-{day.Substring(4, 2)}-{day.Substring(6, 2)}" : day,
+                Clock(r.IsDBNull(3) ? "" : r.GetString(3)),
+                Clock(r.IsDBNull(4) ? "" : r.GetString(4)),
+                Clock(r.IsDBNull(5) ? "" : r.GetString(5)),
+                Clock(r.IsDBNull(6) ? "" : r.GetString(6)),
+                r.IsDBNull(7) ? 0 : Convert.ToInt32(r.GetValue(7)),
+                r.IsDBNull(8) ? 0 : Convert.ToInt32(r.GetValue(8)),
+                r.IsDBNull(9) ? 0 : Convert.ToInt32(r.GetValue(9)),
+                r.IsDBNull(10) ? 0 : Convert.ToInt32(r.GetValue(10)),
+                r.IsDBNull(11) ? "" : r.GetString(11).Trim(),
+                r.IsDBNull(12) ? "" : r.GetString(12).Trim()));
+        }
+        return list;
+    }
+
     /// <summary>台账里的时刻是 HHMMSS 字符串（075700），显示成 07:57。</summary>
     private static string Clock(string raw) =>
         raw.Length >= 4 ? $"{raw[..2]}:{raw.Substring(2, 2)}" : (raw == "" ? "—" : raw);

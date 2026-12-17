@@ -84,6 +84,20 @@
                         </Grid>
                     </Button>
 
+                    <Button x:Name="NavLedger" AutomationProperties.Name="日账" Style="{StaticResource NavItem}" Click="NavLedger_Click">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="日账" Foreground="#B8C6D8" />
+                            <Border x:Name="NavLedgerBadge" Grid.Column="1" Background="#1E2A3C" CornerRadius="9"
+                                    Padding="7,1" Visibility="Collapsed">
+                                <TextBlock x:Name="NavLedgerBadgeText" Text="—" FontSize="10" Foreground="#7C8FA8" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
                     <Button x:Name="NavService" AutomationProperties.Name="服务与网页" Style="{StaticResource NavItem}" Click="NavService_Click">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -269,7 +283,10 @@
             <!-- 页 2：考勤与采集 -->
             <views:AttendanceView x:Name="AttendancePane" Visibility="Collapsed" />
 
-            <!-- 页 3：服务与网页（MCP + 加班单） -->
+            <!-- 页 3：日账（HR timer_list 落账情况，只读） -->
+            <views:LedgerView x:Name="LedgerPane" Visibility="Collapsed" />
+
+            <!-- 页 4：服务与网页（MCP + 加班单） -->
             <views:WebServiceView x:Name="ServicePane" Visibility="Collapsed" />
         </Grid>
     </Grid>
